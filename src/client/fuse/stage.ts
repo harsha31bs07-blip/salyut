@@ -2,13 +2,20 @@
 // Rules come from the shared engine; this file only animates what run() says.
 
 import { blastCells, edges, run, type Board, type Piece } from '../../shared/fuse/index';
-import { playFizzle, playSweep, playTick, playWave } from './audio';
+import { playBurst, playFizz, playFizzle, playRewind, playStamp, playSweep, playTick, playWave } from './audio';
+import { hapticBang, hapticFizzle, hapticSweep, hapticTap, hapticWave } from './haptics';
 
 /** Time between waves, ms. */
 const WAVE_MS = 115;
+/** Rewind step per wave after a fizzle, ms. */
+const REW_MS = 60;
+const easeOutBack = (x: number): number => 1 + 2.7 * (x - 1) ** 3 + 1.7 * (x - 1) ** 2;
+const easeInBack = (x: number): number => 2.7 * x ** 3 - 1.7 * x ** 2;
 
 interface Theme {
   paper: string;
+  /** Bottom of the sky gradient. */
+  paper2: string;
   grid: string;
   ink: string;
   red: string;
@@ -16,7 +23,7 @@ interface Theme {
   teal: string;
   gold: string;
 }
-const LIGHT: Theme = { paper: '#17110f', grid: '#33261f', ink: '#f3e7d3', red: '#ff5a3c', pink: '#ff5fa2', teal: '#2fd0bb', gold: '#ffc83d' };
+const LIGHT: Theme = { paper: '#f2fbf8', paper2: '#d6ecec', grid: 'rgba(20,80,90,0.14)', ink: '#173b44', red: '#f2564a', pink: '#e8457a', teal: '#0f8f86', gold: '#f2ad1c' };
 const DARK: Theme = LIGHT;
 
 interface Particle {
@@ -28,6 +35,7 @@ interface Particle {
   life: number;
   color: string;
   size: number;
+  smoke?: boolean;
 }
 interface Shell {
   p: Piece;
@@ -50,6 +58,16 @@ interface Anim {
   end: number;
   count: number;
   links: Link[];
+  swept: boolean;
+  /** Where the final wave goes off: the push-in focus. */
+  focus: [number, number];
+}
+interface Rocket {
+  x: number;
+  ty: number;
+  t0: number;
+  color: string;
+  done: boolean;
 }
 
 export interface MatchResult {
@@ -86,6 +104,20 @@ export class Stage {
   private scorch: HTMLCanvasElement;
   private sctx: CanvasRenderingContext2D;
   private combo = { n: 0, t: 0 };
+  /** Sim clock (ms): slows for the last wave, stops for the hit-stop. */
+  private st = 0;
+  private scale = 1;
+  private hitStopUntil = 0;
+  private zoom = 1;
+  private focus: [number, number] = [0, 0];
+  private rockets: Rocket[] = [];
+  private stampAt = -1;
+  private rewind: { t0: number; waves: number[][]; end: number } | null = null;
+  private back: Float64Array;
+  private goneAt: Float64Array;
+  private scorchAlpha = 1;
+  /** Text slammed onto the board after a sweep. */
+  stampText = 'SWEPT';
   private shake = 0;
   private boardFlash = 0;
   private raf = 0;
@@ -103,6 +135,8 @@ export class Stage {
     this.e = edges(board);
     this.gone = new Uint8Array(board.pieces.length);
     this.hit = new Uint8Array(board.pieces.length);
+    this.back = new Float64Array(board.pieces.length).fill(-1e9);
+    this.goneAt = new Float64Array(board.pieces.length).fill(-1e9);
     this.grain = this.makeGrain();
     this.scorch = document.createElement('canvas');
     this.sctx = this.scorch.getContext('2d')!;
@@ -143,8 +177,9 @@ export class Stage {
   }
 
   get busy(): boolean {
-    return this.anim !== null;
+    return this.anim !== null || this.rewind !== null || this.finaleUntil > this.st;
   }
+  private finaleUntil = 0;
 
   /** Fresh board for a new match (also used for practice). */
   reset(): void {
@@ -154,6 +189,11 @@ export class Stage {
     this.duds = [];
     this.sctx.clearRect(0, 0, this.scorch.width, this.scorch.height);
     this.combo = { n: 0, t: 0 };
+    this.rockets = [];
+    this.stampAt = -1;
+    this.stampHit = false;
+    this.rewind = null;
+    this.scorchAlpha = 1;
     this.hooks.onArmed([]);
   }
 
@@ -167,7 +207,7 @@ export class Stage {
     c.width = c.height = 96;
     const g = c.getContext('2d')!;
     for (let i = 0; i < 420; i++) {
-      g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.07)';
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.35)';
       g.fillRect(Math.random() * 96, Math.random() * 96, 1.5, 1.5);
     }
     return c;
@@ -184,7 +224,7 @@ export class Stage {
   }
 
   private down = (ev: PointerEvent): void => {
-    if (this.anim) return;
+    if (this.busy) return;
     const idx = this.cellAt(ev);
     if (idx < 0) return;
     ev.preventDefault();
@@ -204,7 +244,7 @@ export class Stage {
     if (!p) return;
     clearTimeout(p.timer);
     if (p.long) {
-      this.previewUntil = performance.now() + 900;
+      this.previewUntil = this.st + 900;
       return;
     }
     this.tap(p.idx);
@@ -217,13 +257,14 @@ export class Stage {
   };
 
   private tap(idx: number): void {
-    if (this.anim) return;
+    if (this.busy) return;
     this.preview = -1;
     if (this.board.sparks === 1) return this.fire([idx]);
     const k = this.armed.indexOf(idx);
     if (k >= 0) this.armed.splice(k, 1);
     else this.armed.push(idx);
     playTick();
+    hapticTap();
     this.hooks.onArmed([...this.armed]);
     if (this.armed.length === this.board.sparks) this.fire([...this.armed]);
   }
@@ -235,10 +276,22 @@ export class Stage {
     this.hit.fill(0);
     this.duds = [];
     this.armed = [];
+    this.sctx.clearRect(0, 0, this.scorch.width, this.scorch.height);
+    this.scorchAlpha = 1;
+    this.stampAt = -1;
+    this.stampHit = false;
+    this.rockets = [];
+    this.combo = { n: 0, t: 0 };
     const r = run(this.board, starts, this.e);
     const goneWave = this.board.pieces.map(() => Infinity);
     r.waves.forEach((w, wi) => w.forEach((i) => (goneWave[i] = wi)));
-    const now = performance.now();
+    const now = this.st;
+    const last = r.waves[r.waves.length - 1]!;
+    const focus: [number, number] = [0, 0];
+    for (const i of last) {
+      focus[0] += (this.board.pieces[i]!.x + 0.5) / last.length;
+      focus[1] += (this.board.pieces[i]!.y + 0.5) / last.length;
+    }
     this.anim = {
       starts,
       waves: r.waves,
@@ -248,51 +301,143 @@ export class Stage {
       end: now + (r.waves.length - 1) * WAVE_MS + 560,
       count: r.count,
       links: this.makeLinks(r.waves),
+      swept: r.count === this.board.pieces.length,
+      focus,
     };
   }
 
   private trigger(wi: number): void {
     const a = this.anim!;
     const wave = a.waves[wi]!;
-    const now = performance.now();
+    const now = this.st;
     for (const i of wave) {
       const p = this.board.pieces[i]!;
       this.gone[i] = 1;
+      this.goneAt[i] = now;
       this.burst(p, wi);
-      this.shells.push({ p, t0: now, color: this.kindColor(p), life: p.k === 'cracker' ? 520 : 640 });
+      this.shells.push({ p, t0: now, color: this.kindColor(p), life: p.k === 'cracker' ? 480 : 540 });
       this.stamp(p);
       for (const l of a.links) if (l.to === i && l.wave === wi) this.fuseLine(l.from, i);
       for (const j of this.e[i]!) {
-        if (a.goneWave[j]! > wi + 1 && this.board.pieces[j]!.damp) this.hit[j] = 1;
+        if (a.goneWave[j]! > wi + 1 && this.board.pieces[j]!.damp && !this.hit[j]) {
+          this.hit[j] = 1;
+          this.steam(j);
+        }
       }
     }
     this.combo = { n: this.combo.n + wave.length, t: now };
     this.shake = Math.min(1, this.shake + 0.1 + wi * 0.03);
-    playWave(wi, wave.length);
-    navigator.vibrate?.(Math.min(35, 8 + wi * 4));
+    playWave(wi, wave.map((i) => this.board.pieces[i]!.k));
+    if (wi === 0 || wave.length >= 3) hapticBang();
+    else hapticWave();
+    if (a.swept && wi === a.waves.length - 1) this.hitStopUntil = performance.now() + 90;
   }
 
   private finish(): void {
     const a = this.anim!;
     this.anim = null;
+    this.scale = 1;
     const n = this.board.pieces.length;
     const swept = a.count === n;
+    const result = { starts: a.starts, count: a.count, n, swept };
     if (swept) {
-      this.boardFlash = 1;
-      this.confetti();
+      this.boardFlash = 0.4;
       playSweep();
-      navigator.vibrate?.([30, 40, 30, 40, 60]);
-    } else {
-      this.duds = this.board.pieces.map((_, i) => i).filter((i) => !this.gone[i]);
-      playFizzle();
+      hapticSweep();
+      this.launchFinale();
+      setTimeout(() => !this.dead && this.hooks.onResult(result), 1500);
+      return;
     }
-    this.hooks.onResult({ starts: a.starts, count: a.count, n, swept });
-    if (!swept)
-      setTimeout(() => {
-        if (this.dead) return;
-        this.reset();
-        this.hooks.onReady();
-      }, 1100);
+    this.duds = this.board.pieces.map((_, i) => i).filter((i) => !this.gone[i]);
+    for (const i of this.duds) this.steam(i, true);
+    playFizzle();
+    hapticFizzle();
+    this.hooks.onResult(result);
+    this.finaleUntil = this.st + 1e9; // stay busy until the rewind ends
+    setTimeout(() => {
+      if (this.dead) return;
+      this.duds = [];
+      this.rewind = { t0: this.st, waves: a.waves, end: this.st + a.waves.length * REW_MS + 260 };
+      playRewind();
+    }, 1300);
+  }
+
+  /** Shells rise off the bottom and burst over the board, then the stamp slams down. */
+  private launchFinale(): void {
+    const { cell: c, board: b } = this;
+    const cols = [this.theme.red, this.theme.gold, this.theme.pink, this.theme.teal, this.theme.gold];
+    const k = this.reduced ? 2 : 5;
+    for (let i = 0; i < k; i++)
+      this.rockets.push({
+        x: c * b.w * ((i + 0.5) / k) + (Math.random() - 0.5) * c,
+        ty: c * b.h * (0.15 + Math.random() * 0.4),
+        t0: this.st + 60 + i * 110,
+        color: cols[i % cols.length]!,
+        done: false,
+      });
+    this.stampLabel = this.stampText;
+    this.stampAt = this.st + k * 110 + 560;
+    this.finaleUntil = this.stampAt + 500;
+  }
+
+  private stepFinale(now: number): void {
+    this.rockets.forEach((r, ri) => {
+      if (r.done || now < r.t0 + 460) return;
+      r.done = true;
+      const m = this.reduced ? 12 : 46;
+      for (let i = 0; i < m; i++) {
+        const ang = (i / m) * Math.PI * 2;
+        const sp = this.cell * (3.2 + Math.random() * 1.2);
+        this.particles.push({
+          x: r.x, y: r.ty, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, age: 0,
+          life: 700 + Math.random() * 500, color: i % 3 ? r.color : this.theme.gold, size: 2 + Math.random() * 2.5,
+        });
+      }
+      this.shake = Math.min(1, this.shake + 0.12);
+      playBurst(ri);
+      hapticBang();
+    });
+    if (this.stampAt > 0 && !this.stampHit && now >= this.stampAt) {
+      this.stampHit = true;
+      this.shake = Math.min(1, this.shake + 0.4);
+      playStamp();
+      hapticBang();
+    }
+  }
+  private stampHit = false;
+  private stampLabel = '';
+
+  private stepRewind(now: number): void {
+    const r = this.rewind!;
+    const W = r.waves.length;
+    r.waves.forEach((w, wi) => {
+      if (now < r.t0 + (W - 1 - wi) * REW_MS) return;
+      for (const i of w)
+        if (this.gone[i]) {
+          this.gone[i] = 0;
+          this.hit[i] = 0;
+          this.back[i] = now;
+        }
+    });
+    this.scorchAlpha = Math.max(0, 1 - (now - r.t0) / (r.end - r.t0));
+    if (now >= r.end) {
+      this.finaleUntil = 0;
+      this.reset();
+      this.hooks.onReady();
+    }
+  }
+
+  /** Steam off a damp piece's first hit, or smoke off a piece the chain never reached. */
+  private steam(i: number, dud = false): void {
+    const p = this.board.pieces[i]!;
+    const c = this.cell;
+    if (!dud) playFizz();
+    for (let k = 0; k < (this.reduced ? 2 : 6); k++)
+      this.particles.push({
+        x: (p.x + 0.5) * c + (Math.random() - 0.5) * c * 0.4, y: (p.y + 0.3) * c, vx: (Math.random() - 0.5) * c * 0.6,
+        vy: -c * (0.6 + Math.random() * 0.8), age: 0, life: 700 + Math.random() * 500,
+        color: dud ? '#8a7d72' : '#b9d4e0', size: c * 0.18, smoke: true,
+      });
   }
 
   // ---- effects ----
@@ -320,8 +465,8 @@ export class Stage {
     const cx = (p.x + 0.5) * c;
     const cy = (p.y + 0.5) * c;
     const burn = g.createRadialGradient(cx, cy, 0, cx, cy, c * 0.9);
-    burn.addColorStop(0, 'rgba(0,0,0,0.55)');
-    burn.addColorStop(1, 'rgba(0,0,0,0)');
+    burn.addColorStop(0, 'rgba(20,70,80,0.08)');
+    burn.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = burn;
     g.fillRect(cx - c, cy - c, c * 2, c * 2);
     const ink = this.kindColor(p);
@@ -334,12 +479,12 @@ export class Stage {
           if (((u + v) & 1) !== 0) continue; // checker thins the screen
           const px = x * c + (u + 0.5) * step;
           const py = y * c + (v + 0.5) * step;
-          g.globalAlpha = 0.2;
+          g.globalAlpha = 0.09;
           g.fillStyle = ink;
           g.beginPath();
           g.arc(px, py, r, 0, Math.PI * 2);
           g.fill();
-          g.globalAlpha = 0.1;
+          g.globalAlpha = 0.05;
           g.fillStyle = this.theme.ink;
           g.beginPath();
           g.arc(px + 1.5, py + 1.2, r * 0.8, 0, Math.PI * 2);
@@ -372,7 +517,7 @@ export class Stage {
     const cx = (p.x + 0.5) * c;
     const cy = (p.y + 0.5) * c;
     const count = this.reduced ? 5 : 12 + Math.min(wi, 8);
-    const cols = [this.kindColor(p), this.theme.gold, '#fff6e0'];
+    const cols = [this.kindColor(p), this.theme.gold, this.kindColor(p)];
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const s = c * (1.2 + Math.random() * 3.2);
@@ -383,39 +528,49 @@ export class Stage {
     }
   }
 
-  private confetti(): void {
-    const w = this.cell * this.board.w;
-    const cols = [this.theme.red, this.theme.pink, this.theme.teal, this.theme.gold];
-    for (let i = 0; i < (this.reduced ? 20 : 90); i++)
-      this.particles.push({
-        x: w / 2, y: this.cell * 2, vx: (Math.random() - 0.5) * w * 1.6, vy: -this.cell * (1 + Math.random() * 5),
-        age: 0, life: 900 + Math.random() * 900, color: cols[i % 4]!, size: 2.5 + Math.random() * 3.5,
-      });
-  }
-
   // ---- drawing ----
 
-  private frame = (now: number): void => {
+  private frame = (real: number): void => {
     if (this.dead) return;
-    const dt = Math.min(48, now - (this.last || now));
-    this.last = now;
+    const rdt = Math.min(48, real - (this.last || real));
+    this.last = real;
     const a = this.anim;
+    const slow = !!a && a.swept && !this.reduced && a.next === a.waves.length - 1;
+    const target = real < this.hitStopUntil ? 0.08 : slow ? 0.35 : 1;
+    this.scale += (target - this.scale) * Math.min(1, rdt / 70);
+    const dt = rdt * this.scale;
+    this.st += dt;
+    const now = this.st;
+    if (a) this.focus = a.focus;
+    const zt = !this.reduced && (slow || real < this.hitStopUntil + 150) ? 1.12 : 1;
+    this.zoom += (zt - this.zoom) * Math.min(1, rdt / 140);
     if (a) {
       while (a.next < a.waves.length && now - a.t0 >= a.next * WAVE_MS) this.trigger(a.next++);
       if (a.next >= a.waves.length && now >= a.end) this.finish();
     }
+    if (this.rockets.length || this.stampAt > 0) this.stepFinale(now);
+    if (this.rewind) this.stepRewind(now);
     if (this.previewUntil !== Infinity && this.preview >= 0 && now > this.previewUntil) this.preview = -1;
+    const grav = (this.cell * 9 * dt) / 1000;
     for (const p of this.particles) {
       p.age += dt;
       p.x += (p.vx * dt) / 1000;
       p.y += (p.vy * dt) / 1000;
-      p.vy += (this.cell * 9 * dt) / 1000;
+      if (p.smoke) {
+        p.vx *= Math.pow(0.97, dt / 16);
+        p.vy *= Math.pow(0.97, dt / 16);
+        p.size += dt * 0.02;
+      } else {
+        const d = Math.pow(0.985, dt / 16);
+        p.vx *= d;
+        p.vy = p.vy * d + grav;
+      }
     }
     this.particles = this.particles.filter((p) => p.age < p.life);
     this.shells = this.shells.filter((s) => now - s.t0 < s.life);
-    this.shake *= Math.pow(0.9, dt / 16);
+    this.shake *= Math.pow(0.92, rdt / 16);
     if (this.shake < 0.01) this.shake = 0;
-    this.boardFlash *= Math.pow(0.94, dt / 16);
+    this.boardFlash *= Math.pow(0.955, rdt / 16);
     if (this.boardFlash < 0.01) this.boardFlash = 0;
     this.draw(now);
     this.raf = requestAnimationFrame(this.frame);
@@ -427,22 +582,52 @@ export class Stage {
     const W = c * b.w;
     const H = c * b.h;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = t.paper;
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, t.paper);
+    sky.addColorStop(1, t.paper2);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+    const halo = ctx.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, Math.max(W, H) * 0.7);
+    halo.addColorStop(0, 'rgba(255,255,255,0.55)');
+    halo.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = halo;
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = ctx.createPattern(this.grain, 'repeat')!;
     ctx.fillRect(0, 0, W, H);
     ctx.save();
-    if (this.shake && !this.reduced) ctx.translate((Math.random() - 0.5) * c * 0.22 * this.shake, (Math.random() - 0.5) * c * 0.22 * this.shake);
+    if (this.zoom > 1.001) {
+      const fx = this.focus[0] * c;
+      const fy = this.focus[1] * c;
+      ctx.translate(fx, fy);
+      ctx.scale(this.zoom, this.zoom);
+      ctx.translate(-fx, -fy);
+    }
+    if (this.shake && !this.reduced) {
+      const tr = this.shake * this.shake;
+      const t = this.last;
+      const ox = (Math.sin(t * 0.041) + Math.sin(t * 0.067 + 1.3)) * 0.5;
+      const oy = (Math.sin(t * 0.053 + 2.1) + Math.sin(t * 0.029 + 0.4)) * 0.5;
+      const W2 = W / 2;
+      const H2 = H / 2;
+      ctx.translate(W2 + ox * c * 0.2 * tr, H2 + oy * c * 0.2 * tr);
+      ctx.rotate(Math.sin(t * 0.037 + 0.7) * 0.012 * tr);
+      ctx.translate(-W2, -H2);
+    }
 
     // grid dots
     ctx.fillStyle = t.grid;
-    for (let y = 0; y <= b.h; y++) for (let x = 0; x <= b.w; x++) ctx.fillRect(x * c - 1, y * c - 1, 2, 2);
+    ctx.beginPath();
+    for (let y = 0; y <= b.h; y++)
+      for (let x = 0; x <= b.w; x++) {
+        ctx.moveTo(x * c + 1.6, y * c);
+        ctx.arc(x * c, y * c, 1.6, 0, Math.PI * 2);
+      }
+    ctx.fill();
 
     // the print: scorch and fuse lines left by the chain
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.scorch, 0, 0);
-    ctx.restore();
+    ctx.globalAlpha = this.scorchAlpha;
+    ctx.drawImage(this.scorch, 0, 0, W, H);
+    ctx.globalAlpha = 1;
 
     // long-press preview: dotted outline of the blast area
     if (this.preview >= 0) {
@@ -460,6 +645,12 @@ export class Stage {
     b.pieces.forEach((p, i) => {
       const cx = (p.x + 0.5) * c;
       const cy = (p.y + 0.5) * c;
+      const ga = now - this.goneAt[i]!;
+      if (this.gone[i] && ga < 210 && !this.reduced) {
+        // swell, then shrink away with a little anticipation
+        const sc = ga < 60 ? 1 + 0.3 * Math.sin((ga / 60) * (Math.PI / 2)) : 1.3 * (1 - easeInBack((ga - 60) / 150));
+        if (sc > 0.02) this.drawPiece(p, cx, cy, i, now, sc);
+      }
       if (this.gone[i]) {
         ctx.fillStyle = this.kindColor(p);
         ctx.globalAlpha = 0.3;
@@ -472,15 +663,50 @@ export class Stage {
       this.drawPiece(p, cx, cy, i, now);
     });
 
-    // shells: light on dark
-    ctx.globalCompositeOperation = 'lighter';
-    for (const s of this.shells) this.drawShell(s, now);
+    // smoke and steam
     for (const p of this.particles) {
-      ctx.globalAlpha = Math.max(0, 1 - p.age / p.life);
+      if (!p.smoke) continue;
+      ctx.globalAlpha = 0.35 * Math.max(0, 1 - p.age / p.life);
       ctx.fillStyle = p.color;
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size / 2 + 0.4, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
       ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // shells: light on dark
+    ctx.globalCompositeOperation = 'source-over';
+    for (const s of this.shells) this.drawShell(s, now);
+    for (const r of this.rockets) {
+      if (r.done || now < r.t0) continue;
+      const k = (now - r.t0) / 460;
+      const y = H + (r.ty - H) * (1 - (1 - k) ** 2);
+      const g = ctx.createLinearGradient(r.x, y + c * 1.6, r.x, y);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(1, r.color);
+      ctx.strokeStyle = g;
+      ctx.lineWidth = c * 0.12;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(r.x + Math.sin(now / 30) * 1.5, y + c * 1.6);
+      ctx.lineTo(r.x, y);
+      ctx.stroke();
+      ctx.fillStyle = this.theme.gold;
+      ctx.beginPath();
+      ctx.arc(r.x, y, c * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const p of this.particles) {
+      if (p.smoke) continue;
+      const pf = Math.max(0, 1 - p.age / p.life);
+      ctx.globalAlpha = pf * Math.min(1, pf * 2.2);
+      ctx.strokeStyle = p.color;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = (p.size * 0.8 + 0.6) * (0.4 + 0.6 * pf);
+      ctx.beginPath();
+      ctx.moveTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
@@ -491,7 +717,7 @@ export class Stage {
       const age = now - this.combo.t;
       const fade = this.anim ? 1 : Math.max(0, 1 - (age - 900) / 500);
       if (fade > 0) {
-        const pop = 1 + 0.5 * Math.max(0, 1 - age / 160);
+        const pop = 1 + 0.45 * Math.exp(-age / 110) * Math.cos(age / 38);
         ctx.save();
         ctx.translate(c * 0.35, c * 0.2);
         ctx.scale(pop, pop);
@@ -506,12 +732,43 @@ export class Stage {
       }
     }
 
+    if (this.stampAt > 0 && now >= this.stampAt) this.drawStamp(now - this.stampAt);
+
     if (this.boardFlash) {
       ctx.globalAlpha = 0.35 * this.boardFlash;
       ctx.fillStyle = t.gold;
       ctx.fillRect(0, 0, W, H);
       ctx.globalAlpha = 1;
     }
+  }
+
+  /** Riso stamp: slams in from large with overshoot, two inks nudged apart. */
+  private drawStamp(age: number): void {
+    const { ctx, cell: c, board: b, theme: t } = this;
+    const k = Math.min(1, age / 240);
+    const sc = this.reduced ? 1 : k < 1 ? 2.4 - 1.4 * easeOutBack(k) : 1;
+    const squash = this.reduced ? 1 : 1 + 0.12 * Math.max(0, 1 - Math.abs(age - 240) / 90);
+    ctx.save();
+    ctx.translate((c * b.w) / 2, (c * b.h) / 2);
+    ctx.rotate(-0.12);
+    ctx.scale(sc * squash, sc / squash);
+    ctx.globalAlpha = Math.min(1, age / 80);
+    ctx.font = '900 ' + Math.round(c * 0.62) + 'px ui-rounded, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const text = this.stampLabel;
+    const w = ctx.measureText(text).width + c * 0.7;
+    const h = c * 1.15;
+    for (const [dx, dy, col] of [[2, 1.6, t.gold], [0, 0, t.pink]] as const) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 4;
+      ctx.strokeRect(-w / 2 + dx, -h / 2 + dy, w, h);
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-w / 2 + 5 + dx, -h / 2 + 5 + dy, w - 10, h - 10);
+      ctx.fillStyle = col;
+      ctx.fillText(text, dx, dy + 1);
+    }
+    ctx.restore();
   }
 
   /** One detonation: salute for crackers, comets along the arms for stars, a whistling streak for rockets. */
@@ -524,19 +781,22 @@ export class Stage {
     const ease = 1 - (1 - Math.min(1, k * 1.6)) ** 3;
     ctx.lineCap = 'round';
     if (p.k === 'cracker') {
-      const flash = Math.max(0, 1 - k * 4);
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, c * 1.25);
-      g.addColorStop(0, `rgba(255,246,224,${0.95 * flash})`);
-      g.addColorStop(0.4, s.color);
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.globalAlpha = flash * 0.9;
+      const f0 = Math.max(0, 1 - k * 2.6);
+      const flash = f0 * f0 * (3 - 2 * f0);
+      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, c * 1.4);
+      g.addColorStop(0, `rgba(255,236,150,${0.95 * flash})`);
+      g.addColorStop(0.18, `rgba(255,200,80,${0.6 * flash})`);
+      g.addColorStop(0.45, s.color);
+      g.addColorStop(0.7, 'rgba(255,255,255,0)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.globalAlpha = flash * 0.75;
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(cx, cy, c * 1.25, 0, Math.PI * 2);
+      ctx.arc(cx, cy, c * 1.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = Math.max(0, 1 - k) * 0.9;
       ctx.strokeStyle = s.color;
-      ctx.lineWidth = 3.5 * (1 - k) + 0.5;
+      ctx.lineWidth = 2.2 * (1 - k) ** 2 + 0.3;
       ctx.beginPath();
       ctx.arc(cx, cy, c * (0.3 + ease * 1.3), 0, Math.PI * 2);
       ctx.stroke();
@@ -563,7 +823,7 @@ export class Stage {
       const tx = hx - dx * tail;
       const ty = hy - dy * tail;
       const g = ctx.createLinearGradient(tx, ty, hx, hy);
-      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(0, 'rgba(255,255,255,0)');
       g.addColorStop(1, s.color);
       ctx.globalAlpha = fade;
       ctx.strokeStyle = g;
@@ -572,7 +832,7 @@ export class Stage {
       ctx.moveTo(tx, ty);
       ctx.lineTo(hx, hy);
       ctx.stroke();
-      ctx.fillStyle = '#fff6e0';
+      ctx.fillStyle = this.theme.gold;
       ctx.beginPath();
       ctx.arc(hx, hy, c * 0.1, 0, Math.PI * 2);
       ctx.fill();
@@ -586,86 +846,38 @@ export class Stage {
     ctx.globalAlpha = 1;
   }
 
-  private drawPiece(p: Piece, cx: number, cy: number, i: number, now: number): void {
+  private drawPiece(p: Piece, cx: number, cy: number, i: number, now: number, extra = 1): void {
     const { ctx, cell: c, theme: t } = this;
     const armed = this.armed.includes(i);
     const dud = this.duds.includes(i);
     const bob = armed ? Math.sin(now / 90) * c * 0.04 : 0;
-    const breathe = this.reduced || this.anim ? 1 : 1 + 0.035 * Math.sin(now / 520 + i * 1.7);
+    let breathe = this.reduced || this.anim ? 1 : 1 + 0.035 * Math.sin(now / 520 + i * 1.7);
+    const a = this.anim;
+    let glow = 0;
+    if (a && a.goneWave[i] === a.next) {
+      const left = a.t0 + a.next * WAVE_MS - now;
+      if (left < 70) glow = 1 - Math.max(0, left) / 70;
+      breathe *= 1 + 0.25 * glow;
+    }
+    const since = now - this.back[i]!;
+    if (since < 320) breathe *= Math.max(0.05, easeOutBack(Math.max(0, since / 320)));
+    const shiver = dud && !this.reduced ? Math.sin(now / 48 + i) * c * 0.025 : 0;
     const col = this.kindColor(p);
     const base = p.damp ? (this.hit[i] ? 1 : 0.62) : 1;
     ctx.save();
-    ctx.translate(cx, cy + bob);
-    ctx.scale(breathe, breathe);
-    ctx.lineWidth = 2;
-    const trace = (): void => {
-      ctx.beginPath();
-      if (p.k === 'cracker') {
-        ctx.arc(0, c * 0.03, c * 0.3, 0, Math.PI * 2);
-      } else if (p.k === 'star') {
-        for (let k = 0; k < 8; k++) {
-          const a = (k * Math.PI) / 4 - Math.PI / 2;
-          const r = k % 2 ? c * 0.15 : c * 0.4;
-          ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-        }
-        ctx.closePath();
-      } else {
-        const L = c * 0.42;
-        const T = c * 0.15;
-        if (p.k === 'row') ctx.rect(-L, -T, 2 * L, 2 * T);
-        else ctx.rect(-T, -L, 2 * T, 2 * L);
-      }
-    };
-    // glow, then the fill
-    ctx.globalAlpha = base;
-    ctx.shadowColor = col;
-    ctx.shadowBlur = c * 0.35;
-    ctx.fillStyle = col;
-    trace();
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    // second ink, nudged: misregistration
-    ctx.strokeStyle = t.ink;
-    ctx.globalAlpha = base * 0.85;
-    ctx.save();
-    ctx.translate(1.4, 1.1);
-    trace();
-    ctx.stroke();
-    ctx.restore();
-    ctx.globalAlpha = base;
-    if (p.k === 'cracker') {
-      ctx.strokeStyle = t.ink;
-      ctx.beginPath(); // fuse
-      ctx.moveTo(c * 0.1, -c * 0.24);
-      ctx.quadraticCurveTo(c * 0.2, -c * 0.4, c * 0.32, -c * 0.34);
-      ctx.stroke();
-      const flick = 0.6 + 0.4 * Math.sin(now / 55 + i);
-      ctx.fillStyle = '#fff6e0';
-      ctx.shadowColor = t.gold;
-      ctx.shadowBlur = c * 0.3 * flick;
-      ctx.beginPath();
-      ctx.arc(c * 0.33, -c * 0.35, c * 0.06 * (0.7 + 0.5 * flick), 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    } else if (p.k === 'row' || p.k === 'col') {
-      const horiz = p.k === 'row';
-      const L = c * 0.42;
-      const T = c * 0.15;
-      ctx.fillStyle = t.ink;
-      for (const s of [-1, 1]) {
-        ctx.beginPath();
-        if (horiz) {
-          ctx.moveTo(s * (L + T * 0.8), 0);
-          ctx.lineTo(s * (L - T * 0.7), -T * 1.1);
-          ctx.lineTo(s * (L - T * 0.7), T * 1.1);
-        } else {
-          ctx.moveTo(0, s * (L + T * 0.8));
-          ctx.lineTo(-T * 1.1, s * (L - T * 0.7));
-          ctx.lineTo(T * 1.1, s * (L - T * 0.7));
-        }
-        ctx.fill();
-      }
+    ctx.translate(cx + shiver, cy + bob);
+    ctx.scale(breathe * extra, breathe * extra);
+    if (!this.reduced) {
+      if (p.k === 'star') ctx.rotate(now / 2400 + i);
+      else if (p.k === 'cracker') ctx.rotate(Math.sin(now / 340 + i * 1.3) * 0.1);
     }
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = base;
+    if (p.k === 'cracker') this.artBomb(col, glow, now, i);
+    else if (p.k === 'star') this.artStar(col, glow);
+    else this.artRocket(col, glow, p.k === 'row', now, i);
     ctx.globalAlpha = 1;
     if (p.damp) {
       ctx.strokeStyle = this.hit[i] ? t.gold : t.ink;
@@ -684,6 +896,226 @@ export class Stage {
       ctx.arc(0, 0, c * 0.48, 0, Math.PI * 2);
       ctx.stroke();
     }
+    ctx.restore();
+  }
+
+  // ---- piece art (drawn at the piece centre, one cell = c). One light from the top left; gold metal accents. ----
+
+  private shade(hex: string, f: number): string {
+    const n = parseInt(hex.slice(1), 16);
+    const m = (v: number): number => Math.round(f < 0 ? v * (1 + f) : v + (255 - v) * f);
+    return `rgb(${m(n >> 16)},${m((n >> 8) & 255)},${m(n & 255)})`;
+  }
+
+  /** Brushed-gold gradient across a span. */
+  private metal(x0: number, y0: number, x1: number, y1: number): CanvasGradient {
+    const g = this.ctx.createLinearGradient(x0, y0, x1, y1);
+    g.addColorStop(0, '#fff3c8');
+    g.addColorStop(0.35, '#e9b949');
+    g.addColorStop(0.6, '#a9761c');
+    g.addColorStop(1, '#f2d27a');
+    return g;
+  }
+
+  /** Soft tinted drop shadow for the next fill (cleared with noShadow). */
+  private lift(col: string): void {
+    const ctx = this.ctx;
+    ctx.shadowColor = this.shade(col, -0.55).replace('rgb', 'rgba').replace(')', ',0.35)');
+    ctx.shadowBlur = this.cell * 0.16;
+    ctx.shadowOffsetY = this.cell * 0.06;
+  }
+  private noShadow(): void {
+    this.ctx.shadowColor = 'transparent';
+    this.ctx.shadowBlur = 0;
+    this.ctx.shadowOffsetY = 0;
+  }
+
+  /** Glossy enamel sphere with a gold collar and a thin fuse ending in a live spark. */
+  private artBomb(col: string, glow: number, now: number, i: number): void {
+    const { ctx, cell: c } = this;
+    const R = c * 0.28;
+    const oy = c * 0.07;
+    // body
+    this.lift(col);
+    const g = ctx.createRadialGradient(-R * 0.4, oy - R * 0.45, R * 0.05, 0, oy, R * 1.1);
+    g.addColorStop(0, glow > 0.5 ? '#fff3c4' : this.shade(col, 0.45));
+    g.addColorStop(0.45, col);
+    g.addColorStop(1, this.shade(col, -0.5));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, oy, R, 0, Math.PI * 2);
+    ctx.fill();
+    this.noShadow();
+    // rim light (bottom right) and specular (top left)
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.lineWidth = c * 0.018;
+    ctx.beginPath();
+    ctx.arc(0, oy, R * 0.9, 0.15 * Math.PI, 0.55 * Math.PI);
+    ctx.stroke();
+    const sp = ctx.createRadialGradient(-R * 0.38, oy - R * 0.42, 0, -R * 0.38, oy - R * 0.42, R * 0.4);
+    sp.addColorStop(0, 'rgba(255,255,255,0.9)');
+    sp.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = sp;
+    ctx.beginPath();
+    ctx.arc(-R * 0.38, oy - R * 0.42, R * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    // gold collar
+    const cy0 = oy - R * 1.08;
+    ctx.fillStyle = this.metal(-R * 0.3, 0, R * 0.3, 0);
+    ctx.beginPath();
+    ctx.roundRect(-R * 0.3, cy0, R * 0.6, R * 0.26, R * 0.07);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(90,55,10,0.35)';
+    ctx.fillRect(-R * 0.3, cy0 + R * 0.19, R * 0.6, R * 0.04);
+    // fuse
+    const sway = this.reduced ? 0 : Math.sin(now / 280 + i) * c * 0.025;
+    const fx = c * 0.19 + sway;
+    const fy = cy0 - R * 0.42;
+    ctx.strokeStyle = '#6d5a48';
+    ctx.lineWidth = c * 0.03;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, cy0);
+    ctx.bezierCurveTo(0, cy0 - R * 0.4, c * 0.12, cy0 - R * 0.05, fx, fy);
+    ctx.stroke();
+    // spark: soft halo + thin rays
+    const fl = this.reduced ? 0.8 : 0.6 + 0.4 * Math.sin(now / 45 + i * 2);
+    const sr = c * 0.1 * (0.8 + 0.4 * fl);
+    const h = ctx.createRadialGradient(fx, fy, 0, fx, fy, sr * 1.4);
+    h.addColorStop(0, 'rgba(255,236,160,0.95)');
+    h.addColorStop(0.4, 'rgba(255,190,60,0.5)');
+    h.addColorStop(1, 'rgba(255,190,60,0)');
+    ctx.fillStyle = h;
+    ctx.beginPath();
+    ctx.arc(fx, fy, sr * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffb300';
+    ctx.lineWidth = c * 0.012;
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 4 + now / 400;
+      ctx.moveTo(fx - Math.cos(a) * sr, fy - Math.sin(a) * sr);
+      ctx.lineTo(fx + Math.cos(a) * sr, fy + Math.sin(a) * sr);
+    }
+    ctx.stroke();
+  }
+
+  /** Faceted gold gem in a four-point star cut: each arm split into a lit and a shaded facet. */
+  private artStar(col: string, glow: number): void {
+    const { ctx, cell: c } = this;
+    const R = c * 0.4;
+    const r = c * 0.16;
+    const pt = (a: number, d: number): [number, number] => [Math.cos(a) * d, Math.sin(a) * d];
+    const light = glow > 0.5 ? '#fff6d0' : '#ffe9a6';
+    const mid = col;
+    const dark = this.shade(col, -0.35);
+    // silhouette with a tinted shadow
+    this.lift(col);
+    ctx.fillStyle = mid;
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2 - Math.PI / 2;
+      const [tx, ty] = pt(a, R);
+      const [nx, ny] = pt(a + Math.PI / 4, r);
+      if (k === 0) ctx.moveTo(tx, ty);
+      else ctx.lineTo(tx, ty);
+      ctx.lineTo(nx, ny);
+    }
+    ctx.closePath();
+    ctx.fill();
+    this.noShadow();
+    // facets: light comes from the top left
+    for (let k = 0; k < 4; k++) {
+      const a = (k * Math.PI) / 2 - Math.PI / 2;
+      const [tx, ty] = pt(a, R);
+      for (const side of [-1, 1]) {
+        const [nx, ny] = pt(a + (side * Math.PI) / 4, r);
+        const facing = Math.cos(a + (side * Math.PI) / 4 - (-3 * Math.PI) / 4); // 1 = faces the light
+        ctx.fillStyle = facing > 0.3 ? light : facing > -0.3 ? mid : dark;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(tx, ty);
+        ctx.lineTo(nx, ny);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    // fine edges and a glint
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+    ctx.lineWidth = c * 0.012;
+    ctx.beginPath();
+    for (let k = 0; k < 4; k++) {
+      const [tx, ty] = pt((k * Math.PI) / 2 - Math.PI / 2, R);
+      ctx.moveTo(0, 0);
+      ctx.lineTo(tx, ty);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(-r * 0.25, -r * 0.25, c * 0.022, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /** Sleek double-ended rocket: enamel capsule, gold nose caps, thin gold bands, small fins. */
+  private artRocket(col: string, glow: number, horiz: boolean, now: number, i: number): void {
+    const { ctx, cell: c } = this;
+    ctx.save();
+    if (!horiz) ctx.rotate(Math.PI / 2);
+    const L = c * 0.29;
+    const T = c * 0.135;
+    const nudge = this.reduced ? 0 : (1 + Math.sin(now / 260 + i)) * c * 0.01;
+    // fins
+    ctx.fillStyle = this.shade(col, -0.4);
+    for (const sy of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(-T * 0.8, sy * T * 0.5);
+      ctx.quadraticCurveTo(0, sy * T * 2.0, T * 0.8, sy * T * 0.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // body
+    this.lift(col);
+    const g = ctx.createLinearGradient(0, -T, 0, T);
+    g.addColorStop(0, glow > 0.5 ? '#fff6d0' : this.shade(col, 0.5));
+    g.addColorStop(0.35, col);
+    g.addColorStop(1, this.shade(col, -0.45));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.roundRect(-L, -T, 2 * L, 2 * T, T);
+    ctx.fill();
+    this.noShadow();
+    // specular stripe along the top
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.lineWidth = c * 0.016;
+    ctx.beginPath();
+    ctx.moveTo(-L * 0.7, -T * 0.55);
+    ctx.lineTo(L * 0.7, -T * 0.55);
+    ctx.stroke();
+    // gold nose caps, nudging outward
+    for (const sx of [-1, 1]) {
+      const x0 = sx * (L - T * 0.3 + nudge);
+      ctx.fillStyle = this.metal(0, -T, 0, T);
+      ctx.beginPath();
+      ctx.moveTo(x0, -T * 0.92);
+      ctx.quadraticCurveTo(x0 + sx * T * 1.25, -T * 0.6, x0 + sx * T * 1.35, 0);
+      ctx.quadraticCurveTo(x0 + sx * T * 1.25, T * 0.6, x0, T * 0.92);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = this.metal(0, -T, 0, T);
+      ctx.fillRect(sx * L * 0.45 - c * 0.012, -T, c * 0.024, 2 * T);
+    }
+    // gold-ringed porthole
+    ctx.fillStyle = this.metal(-T, -T, T, T);
+    ctx.beginPath();
+    ctx.arc(0, 0, T * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    const w = ctx.createRadialGradient(-T * 0.12, -T * 0.12, 0, 0, 0, T * 0.36);
+    w.addColorStop(0, '#f4fdff');
+    w.addColorStop(1, '#8fc9d6');
+    ctx.fillStyle = w;
+    ctx.beginPath();
+    ctx.arc(0, 0, T * 0.36, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 }

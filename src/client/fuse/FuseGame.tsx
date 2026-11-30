@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Board } from '../../shared/fuse/index';
 import { isMuted, setMuted, unlockAudio } from './audio';
+import { unlockHaptics } from './haptics';
 import { Stage, type MatchResult } from './stage';
 import './fuse.css';
 
@@ -82,6 +83,9 @@ export function FuseGame({ board, title, subtitle, onDone }: FuseGameProps) {
   }, [board, onResult]);
 
   const used = matches.length;
+  useEffect(() => {
+    if (stage.current) stage.current.stampText = practice ? 'SWEPT' : `SWEPT · MATCH ${used + 1}`;
+  }, [practice, used]);
   const left = practice ? '∞' : String(MATCHES - used);
   const hint = done
     ? ''
@@ -96,7 +100,10 @@ export function FuseGame({ board, title, subtitle, onDone }: FuseGameProps) {
     : '';
 
   return (
-    <div className="fuse" ref={box} onPointerDown={() => unlockAudio()}>
+    <div className="fuse" ref={box} onPointerDown={() => {
+        unlockAudio();
+        unlockHaptics();
+      }}>
       <header className="fuse-head">
         <div>
           <h1>{title}</h1>
