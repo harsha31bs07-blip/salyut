@@ -1,110 +1,110 @@
 import './index.css';
 
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { navigateTo } from '@devvit/web/client';
 import { trpc } from './trpc';
-import type { inferRouterOutputs } from '@trpc/server';
-import type { AppRouter } from '../server/trpc';
+import { FuseGame } from './fuse/FuseGame';
+import { summary, toResult, type FuseResult } from './fuse/result';
+import type { MatchResult } from './fuse/stage';
+import { GAME_NAME, type DailyGet, type DayStats, type MatchPlay } from '../shared/api';
 
-type RouterOutputs = inferRouterOutputs<AppRouter>;
+const fmtDate = (date: string) =>
+  new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+function Stats({ stats, mine }: { stats: DayStats; mine: number | null }) {
+  const total = stats.hist.reduce((a, b) => a + b, 0) || 1;
+  const rows = [1, 2, 3, 0] as const;
+  return (
+    <div className="fuse-stats">
+      <p>
+        {stats.players + stats.anon} finished today
+        {stats.firstSweeper && <> · first sweep by u/{stats.firstSweeper}</>}
+      </p>
+      {rows.map((i) => (
+        <div key={i} className={`fuse-hist${mine === i ? ' mine' : ''}`}>
+          <span>{i ? `match ${i}` : 'no sweep'}</span>
+          <i style={{ width: `${Math.max(2, (stats.hist[i] / total) * 100)}%` }} />
+          <b>{Math.round((stats.hist[i] / total) * 100)}%</b>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export const App = () => {
-  const [init, setInit] = useState<RouterOutputs['init']['get'] | null>(null);
-
-  const fetchInit = async () => {
-    const data = await trpc.init.get.query();
-    setInit(data);
-  };
+  const [day, setDay] = useState<DailyGet | null>(null);
+  const [error, setError] = useState('');
+  const [last, setLast] = useState<MatchPlay | null>(null);
+  const [stats, setStats] = useState<DayStats | null>(null);
+  const [result, setResult] = useState<FuseResult | null>(null);
+  const [shared, setShared] = useState<'' | 'posting' | 'posted' | 'failed'>('');
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void fetchInit();
+    trpc.daily.get
+      .query()
+      .then((d) => {
+        setDay(d);
+        if (d.sweptOn != null) void trpc.stats.get.query().then(setStats);
+      })
+      .catch((e: unknown) => setError(String(e)));
   }, []);
 
-  const [loading, setLoading] = useState(false);
-  const { username, count } = init ?? { count: 0 };
+  const onMatch = useCallback((no: number, r: MatchResult) => {
+    trpc.match.play
+      .mutate({ no, starts: r.starts })
+      .then((p) => {
+        setLast(p);
+        if (p.sweptOn != null) void trpc.stats.get.query().then(setStats);
+      })
+      .catch((e: unknown) => console.error('match not recorded', e));
+  }, []);
 
-  const increment = async () => {
-    setLoading(true);
-    const result = await trpc.counter.increment.mutate();
-    setInit((prev) => (prev ? { ...prev, count: result.count } : null));
-    setLoading(false);
-  };
+  if (error) return <p className="fuse-msg">Could not load today's board. {error}</p>;
+  if (!day) return <p className="fuse-msg">Loading…</p>;
 
-  const decrement = async () => {
-    setLoading(true);
-    const result = await trpc.counter.decrement.mutate();
-    setInit((prev) => (prev ? { ...prev, count: result.count } : null));
-    setLoading(false);
-  };
+  const title = `${GAME_NAME} #${day.number}`;
+  const streak = last?.streak ?? day.streak;
+  const sweptOn = last?.sweptOn ?? day.sweptOn;
+  const final = result ?? summary(day.matches.map((m) => toResult(m, day.board.pieces.length)));
+  const share = (r: FuseResult) =>
+    `${title} · ${r.swept ? `swept on match ${r.swept}` : `${Math.round(r.best * 100)}% best`}\n\n${r.rows.split('\n').join('  \n')}`;
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center gap-4 bg-white dark:bg-gray-900">
-      <img
-        className="mx-auto w-1/2 max-w-[250px] object-contain"
-        src="/snoo.png"
-        alt="Snoo"
-      />
-      <div className="flex flex-col items-center gap-2">
-        <h1 className="text-center text-2xl font-bold text-gray-900 dark:text-gray-100">
-          {username ? `Hey ${username} 👋` : ''}
-        </h1>
-        <p className="text-center text-base text-gray-600 dark:text-gray-300">
-          Edit{' '}
-          <span className="rounded bg-[#e5ebee] px-1 py-0.5 dark:bg-gray-700">
-            src/client/game.tsx
-          </span>{' '}
-          to get started.
+    <FuseGame
+      board={day.board}
+      title={title}
+      subtitle={`${fmtDate(day.date)} · ${day.board.sparks === 2 ? 'two sparks' : 'one spark'}`}
+      played={day.matches}
+      onMatch={onMatch}
+      onDone={setResult}
+    >
+      {last?.firstSweeper && <p className="fuse-first">First sweep of the day. That was you.</p>}
+      {streak && (
+        <p className="fuse-streak">
+          Streak {streak.cur} · best {streak.best}
         </p>
-      </div>
-      <div className="mt-5 flex items-center justify-center">
+      )}
+      {stats && <Stats stats={stats} mine={sweptOn} />}
+      {day.username && final && (
         <button
-          className="flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#d93900] font-mono text-[2.5em] leading-none text-white transition-colors hover:bg-[#c23300] dark:bg-orange-600 dark:hover:bg-orange-700"
-          onClick={decrement}
-          disabled={loading}
+          disabled={shared === 'posting' || shared === 'posted'}
+          onClick={() => {
+            setShared('posting');
+            trpc.comment.share
+              .mutate({ text: share(final) })
+              .then(() => setShared('posted'))
+              .catch(() => setShared('failed'));
+          }}
         >
-          -
+          {shared === 'posted' ? 'Posted to comments' : shared === 'failed' ? 'Try posting again' : 'Post result as a comment'}
         </button>
-        <span className="mx-5 min-w-[50px] text-center text-[1.8em] leading-none font-medium text-gray-900 dark:text-white">
-          {loading ? '...' : count}
-        </span>
-        <button
-          className="flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-[#d93900] font-mono text-[2.5em] leading-none text-white transition-colors hover:bg-[#c23300] dark:bg-orange-600 dark:hover:bg-orange-700"
-          onClick={increment}
-          disabled={loading}
-        >
-          +
-        </button>
-      </div>
-      <footer className="absolute bottom-4 left-1/2 flex -translate-x-1/2 gap-3 text-[0.8em] text-gray-600 dark:text-gray-400">
-        <button
-          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
-          onClick={() => navigateTo('https://developers.reddit.com/docs')}
-        >
-          Docs
-        </button>
-        <span className="text-gray-300 dark:text-gray-600">|</span>
-        <button
-          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
-          onClick={() => navigateTo('https://www.reddit.com/r/Devvit')}
-        >
-          r/Devvit
-        </button>
-        <span className="text-gray-300 dark:text-gray-600">|</span>
-        <button
-          className="cursor-pointer hover:text-gray-900 dark:hover:text-white transition-colors"
-          onClick={() => navigateTo('https://discord.com/invite/R7yu2wh9Qz')}
-        >
-          Discord
-        </button>
-      </footer>
-    </div>
+      )}
+    </FuseGame>
   );
 };
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
-  </StrictMode>
+  </StrictMode>,
 );

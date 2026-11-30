@@ -1,63 +1,51 @@
-import { initTRPC } from '@trpc/server';
-import { transformer } from '../shared/transformer';
-import { Context } from './context';
+import { initTRPC, TRPCError } from '@trpc/server';
 import { context, reddit } from '@devvit/web/server';
-import { countDecrement, countGet, countIncrement } from './core/count';
 import { z } from 'zod';
+import { transformer } from '../shared/transformer';
+import type { Context } from './context';
+import { dailyGet, dayFor, dayStats, playMatch, PlayError, postDate, type Who } from './core/fuse';
 
-/**
- * Initialization of tRPC backend
- * Should be done only once per backend!
- */
-const t = initTRPC.context<Context>().create({
-  transformer,
-});
+const t = initTRPC.context<Context>().create({ transformer });
 
-/**
- * Export reusable router and procedure helpers
- * that can be used throughout the router
- */
 export const router = t.router;
 export const publicProcedure = t.procedure;
 
-export const appRouter = t.router({
-  init: t.router({
-    get: publicProcedure.query(async () => {
-      const [count, username] = await Promise.all([
-        countGet(),
-        reddit.getCurrentUsername(),
-      ]);
+async function who(): Promise<Who> {
+  const userId = context.userId;
+  return { userId, username: userId ? ((await reddit.getCurrentUsername()) ?? null) : null };
+}
 
-      return {
-        count,
-        postId: context.postId,
-        username,
-      };
-    }),
+async function postDay() {
+  const date = await postDate(context.postId);
+  const day = dayFor(date);
+  if (!day) throw new TRPCError({ code: 'NOT_FOUND', message: `no puzzle for ${date}` });
+  return day;
+}
+
+export const appRouter = t.router({
+  daily: t.router({
+    get: publicProcedure.query(async () => dailyGet(await postDay(), await who())),
   }),
-  counter: t.router({
-    increment: publicProcedure
-      .input(z.number().optional())
+  match: t.router({
+    play: publicProcedure
+      .input(z.object({ no: z.number().int().min(1).max(3), starts: z.array(z.number().int()).min(1).max(2) }))
       .mutation(async ({ input }) => {
-        const { postId } = context;
-        return {
-          count: await countIncrement(input),
-          postId,
-          type: 'increment',
-        };
+        try {
+          return await playMatch(await postDay(), await who(), input.no, input.starts);
+        } catch (e) {
+          if (e instanceof PlayError) throw new TRPCError({ code: 'BAD_REQUEST', message: e.message });
+          throw e;
+        }
       }),
-    decrement: publicProcedure
-      .input(z.number().optional())
-      .mutation(async ({ input }) => {
-        const { postId } = context;
-        return {
-          count: await countDecrement(input),
-          postId,
-          type: 'decrement',
-        };
-      }),
-    get: publicProcedure.query(async () => {
-      return await countGet();
+  }),
+  stats: t.router({
+    get: publicProcedure.query(async () => dayStats(await postDay())),
+  }),
+  comment: t.router({
+    share: publicProcedure.input(z.object({ text: z.string().min(1).max(500) })).mutation(async ({ input }) => {
+      if (!context.userId || !context.postId) throw new TRPCError({ code: 'UNAUTHORIZED' });
+      const c = await reddit.submitComment({ id: context.postId, text: input.text, runAs: 'USER' });
+      return { id: c.id };
     }),
   }),
 });

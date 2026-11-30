@@ -1,43 +1,36 @@
 // Fuse game screen: React chrome around the canvas Stage.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Board } from '../../shared/fuse/index';
+import { MATCHES, type PlayedMatch } from '../../shared/api';
+import { summary, toResult, type FuseResult } from './result';
 import { isMuted, setMuted, unlockAudio } from './audio';
 import { unlockHaptics } from './haptics';
 import { Stage, type MatchResult } from './stage';
 import './fuse.css';
 
-export const MATCHES = 3;
-
-export interface FuseResult {
-  /** 1..3 = match that swept, 0 = none did. */
-  swept: number;
-  /** Best share of the board cleared by one match, 0..1. */
-  best: number;
-  rows: string;
-}
-
 export interface FuseGameProps {
   board: Board;
   title: string;
   subtitle?: string;
+  /** Matches already on record (reopened post). */
+  played?: PlayedMatch[];
+  /** Each scored match, as soon as it is known (1-based). */
+  onMatch?(no: number, r: MatchResult): void;
   onDone?(r: FuseResult, matches: MatchResult[]): void;
+  /** Extra content under the result (stats, share). */
+  children?: ReactNode;
 }
 
-const bar = (r: MatchResult) => {
-  const on = Math.round((r.count / r.n) * 6);
-  return r.swept ? '🟨'.repeat(6) : '🟧'.repeat(on) + '⬛'.repeat(6 - on);
-};
-
-export function FuseGame({ board, title, subtitle, onDone }: FuseGameProps) {
+export function FuseGame({ board, title, subtitle, played, onMatch, onDone, children }: FuseGameProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);
-  const [matches, setMatches] = useState<MatchResult[]>([]);
+  const [matches, setMatches] = useState<MatchResult[]>(() => (played ?? []).map((m) => toResult(m, board.pieces.length)));
   const [practice, setPractice] = useState(false);
   const [armed, setArmed] = useState(0);
   const [msg, setMsg] = useState('');
   const [muted, setMute] = useState(isMuted());
-  const [done, setDone] = useState<FuseResult | null>(null);
+  const [done, setDone] = useState<FuseResult | null>(() => summary(matches));
   const state = useRef({ matches, practice });
   useEffect(() => {
     state.current = { matches, practice };
@@ -52,17 +45,14 @@ export function FuseGame({ board, title, subtitle, onDone }: FuseGameProps) {
         return;
       }
       setMatches(all);
-      if (r.swept || all.length >= MATCHES) {
-        const res: FuseResult = {
-          swept: r.swept ? all.length : 0,
-          best: Math.max(...all.map((m) => m.count / m.n)),
-          rows: all.map(bar).join('\n'),
-        };
+      onMatch?.(all.length, r);
+      const res = summary(all);
+      if (res) {
         setDone(res);
         onDone?.(res, all);
       } else setMsg(`${r.count} of ${r.n} went off. ${MATCHES - all.length} ${MATCHES - all.length === 1 ? 'match' : 'matches'} left.`);
     },
-    [onDone],
+    [onDone, onMatch],
   );
 
   useEffect(() => {
@@ -151,6 +141,7 @@ export function FuseGame({ board, title, subtitle, onDone }: FuseGameProps) {
               Find the sweep (practice)
             </button>
           )}
+          {children}
         </section>
       )}
     </div>

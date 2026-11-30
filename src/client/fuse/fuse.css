@@ -17,3 +17,18 @@
 .fuse button:not(.fuse-mute) { font: inherit; font-weight: 700; padding: 10px 18px; margin: 4px; border-radius: 999px; cursor: pointer;
   color: var(--paper); background: var(--ink); border: 2px solid var(--ink); }
 .fuse button.alt { background: transparent; color: var(--ink); }
+
+/* splash + result extras */
+.fuse-splash { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
+.fuse-splash h1 { font-size: 44px; }
+.fuse-tag { margin: 0; font-size: 18px; }
+.fuse-play { font: inherit; font-weight: 700; padding: 12px 22px; border-radius: 999px; border: 2px solid var(--ink); background: var(--red); color: #fff; cursor: pointer; }
+.fuse-live { margin: 0; font-size: 14px; opacity: 0.8; }
+.fuse-streak, .fuse-first { margin: 8px 0 0; font-weight: 700; }
+.fuse-first { color: var(--teal); }
+.fuse-stats { margin: 10px auto; max-width: 320px; font-size: 14px; text-align: left; }
+.fuse-stats p { text-align: center; margin: 0 0 6px; }
+.fuse-hist { display: grid; grid-template-columns: 70px 1fr 40px; align-items: center; gap: 6px; margin: 3px 0; }
+.fuse-hist i { display: block; height: 12px; border-radius: 3px; background: var(--teal); opacity: 0.55; }
+.fuse-hist.mine i { background: var(--red); opacity: 1; }
+.fuse-hist b { text-align: right; }

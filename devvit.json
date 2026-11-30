@@ -23,8 +23,8 @@
   "menu": {
     "items": [
       {
-        "label": "Create a new post",
-        "description": "thimble-daily",
+        "label": "Create today's Fuse post",
+        "description": "Fuse",
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-create"
@@ -34,7 +34,11 @@
   "permissions": {
     "reddit": {
       "enable": true,
-      "asUser": ["SUBMIT_POST", "SUBMIT_COMMENT", "SUBSCRIBE_TO_SUBREDDIT"]
+      "asUser": [
+        "SUBMIT_POST",
+        "SUBMIT_COMMENT",
+        "SUBSCRIBE_TO_SUBREDDIT"
+      ]
     }
   },
   "triggers": {
@@ -43,5 +47,13 @@
   "scripts": {
     "dev": "vite build --watch",
     "build": "vite build"
+  },
+  "scheduler": {
+    "tasks": {
+      "daily-post": {
+        "endpoint": "/internal/scheduler/daily-post",
+        "cron": "0 0 * * *"
+      }
+    }
   }
 }

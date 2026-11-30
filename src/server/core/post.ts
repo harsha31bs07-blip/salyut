@@ -1,7 +1,36 @@
-import { reddit } from '@devvit/web/server';
+import { context, reddit, redis } from '@devvit/web/server';
+import { GAME_NAME } from '../../shared/api';
+import { dayFor } from './fuse';
 
-export const createPost = async () => {
-  return await reddit.submitCustomPost({
-    title: 'thimble-daily',
-  });
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export const postTitle = (date: string, number: number): string => {
+  const d = new Date(date + 'T00:00:00Z');
+  return `${GAME_NAME} #${number} · ${WD[d.getUTCDay()]} ${d.getUTCDate()} ${MO[d.getUTCMonth()]}`;
 };
+
+/** Creates the post for a puzzle date once; later calls return the same post id. */
+export async function createDailyPost(date: string): Promise<string> {
+  const day = dayFor(date);
+  if (!day) throw new Error(`no puzzle for ${date}`);
+  const existing = await redis.get(`daypost:${date}`);
+  if (existing) return existing;
+  // Claim the date first so a parallel call (cron + menu) cannot make a second post.
+  const claim = `pending:${Date.now()}`;
+  await redis.set(`daypost:${date}`, claim, { nx: true });
+  const owner = await redis.get(`daypost:${date}`);
+  if (owner !== claim) return owner!;
+  try {
+    const post = await reddit.submitCustomPost({
+      subredditName: context.subredditName!,
+      title: postTitle(date, day.number),
+      entry: 'default',
+    });
+    await Promise.all([redis.set(`daypost:${date}`, post.id), redis.set(`postdate:${post.id}`, date)]);
+    return post.id;
+  } catch (e) {
+    await redis.del(`daypost:${date}`);
+    throw e;
+  }
+}
