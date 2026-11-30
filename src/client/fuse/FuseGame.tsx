@@ -1,0 +1,151 @@
+// Fuse game screen: React chrome around the canvas Stage.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Board } from '../../shared/fuse/index';
+import { isMuted, setMuted, unlockAudio } from './audio';
+import { Stage, type MatchResult } from './stage';
+import './fuse.css';
+
+export const MATCHES = 3;
+
+export interface FuseResult {
+  /** 1..3 = match that swept, 0 = none did. */
+  swept: number;
+  /** Best share of the board cleared by one match, 0..1. */
+  best: number;
+  rows: string;
+}
+
+export interface FuseGameProps {
+  board: Board;
+  title: string;
+  subtitle?: string;
+  onDone?(r: FuseResult, matches: MatchResult[]): void;
+}
+
+const bar = (r: MatchResult) => {
+  const on = Math.round((r.count / r.n) * 6);
+  return r.swept ? '🟨'.repeat(6) : '🟧'.repeat(on) + '⬛'.repeat(6 - on);
+};
+
+export function FuseGame({ board, title, subtitle, onDone }: FuseGameProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef<Stage | null>(null);
+  const [matches, setMatches] = useState<MatchResult[]>([]);
+  const [practice, setPractice] = useState(false);
+  const [armed, setArmed] = useState(0);
+  const [msg, setMsg] = useState('');
+  const [muted, setMute] = useState(isMuted());
+  const [done, setDone] = useState<FuseResult | null>(null);
+  const state = useRef({ matches, practice });
+  useEffect(() => {
+    state.current = { matches, practice };
+  }, [matches, practice]);
+
+  const onResult = useCallback(
+    (r: MatchResult) => {
+      const { practice: pr, matches: ms } = state.current;
+      const all = pr ? ms : [...ms, r];
+      if (pr) {
+        setMsg(r.swept ? 'Swept. Nice find.' : `${r.count} of ${r.n} went off.`);
+        return;
+      }
+      setMatches(all);
+      if (r.swept || all.length >= MATCHES) {
+        const res: FuseResult = {
+          swept: r.swept ? all.length : 0,
+          best: Math.max(...all.map((m) => m.count / m.n)),
+          rows: all.map(bar).join('\n'),
+        };
+        setDone(res);
+        onDone?.(res, all);
+      } else setMsg(`${r.count} of ${r.n} went off. ${MATCHES - all.length} ${MATCHES - all.length === 1 ? 'match' : 'matches'} left.`);
+    },
+    [onDone],
+  );
+
+  useEffect(() => {
+    const s = new Stage(canvas.current!, board, {
+      onArmed: (a) => setArmed(a.length),
+      onResult,
+      onReady: () => undefined,
+    });
+    stage.current = s;
+    const fit = () => s.resize(Math.min(box.current!.clientWidth - 32, 398));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(box.current!);
+    return () => {
+      ro.disconnect();
+      s.destroy();
+    };
+  }, [board, onResult]);
+
+  const used = matches.length;
+  const left = practice ? '∞' : String(MATCHES - used);
+  const hint = done
+    ? ''
+    : board.sparks === 2
+      ? armed === 1
+        ? 'Pick the second piece.'
+        : 'Light two pieces at once.'
+      : 'Tap a piece to light it. Hold to see its blast.';
+
+  const share = done
+    ? `${title} · ${done.swept ? `swept on match ${done.swept}` : `${Math.round(done.best * 100)}% best`}\n${done.rows}`
+    : '';
+
+  return (
+    <div className="fuse" ref={box} onPointerDown={() => unlockAudio()}>
+      <header className="fuse-head">
+        <div>
+          <h1>{title}</h1>
+          {subtitle && <p>{subtitle}</p>}
+        </div>
+        <div className="fuse-pips" aria-label={`${left} matches left`}>
+          {practice ? (
+            <span>practice</span>
+          ) : (
+            Array.from({ length: MATCHES }, (_, i) => <i key={i} className={i < used ? 'spent' : ''} />)
+          )}
+          <button
+            className="fuse-mute"
+            aria-label={muted ? 'Sound off' : 'Sound on'}
+            onClick={() => {
+              setMuted(!muted);
+              setMute(!muted);
+            }}
+          >
+            {muted ? '🔇' : '🔊'}
+          </button>
+        </div>
+      </header>
+      <canvas ref={canvas} className="fuse-canvas" />
+      <p className="fuse-msg">{done ? '' : msg || hint}</p>
+      {(done || practice) && (
+        <section className="fuse-result">
+          {done && (
+            <>
+              <h2>{done.swept ? `Swept on match ${done.swept}` : `${Math.round(done.best * 100)}% cleared`}</h2>
+              <pre>{share}</pre>
+              <button onClick={() => void navigator.clipboard?.writeText(share)}>Copy result</button>
+            </>
+          )}
+          {done && !practice && (
+            <button
+              className="alt"
+              onClick={() => {
+                setPractice(true);
+                setDone(null);
+                setMsg('Practice: not scored.');
+                stage.current?.reset();
+              }}
+            >
+              Find the sweep (practice)
+            </button>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
