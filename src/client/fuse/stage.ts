@@ -269,6 +269,11 @@ export class Stage {
     if (this.armed.length === this.board.sparks) this.fire([...this.armed]);
   }
 
+  /** Light pieces without a tap (the splash demo). Ignored while a match runs. */
+  play(starts: number[]): void {
+    if (!this.busy) this.fire(starts);
+  }
+
   // ---- a match ----
 
   private fire(starts: number[]): void {
