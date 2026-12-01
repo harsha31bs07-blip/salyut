@@ -47,7 +47,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
       const { practice: pr, matches: ms } = state.current;
       const all = pr ? ms : [...ms, r];
       if (pr) {
-        setMsg(r.swept ? 'Swept. Nice find.' : `${r.count} of ${r.n} went off.`);
+        setMsg(r.swept ? 'Swept. Nice find.' : `${r.n - r.count} still standing. Try another piece.`);
         return;
       }
       setMatches(all);
@@ -56,7 +56,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
       if (res) {
         setDone(res);
         onDone?.(res, all);
-      } else setMsg(`${r.count} of ${r.n} went off. ${MATCHES - all.length} ${MATCHES - all.length === 1 ? 'match' : 'matches'} left.`);
+      } else setMsg(`${r.n - r.count} still standing · ${MATCHES - all.length === 1 ? 'last match' : `${MATCHES - all.length} matches to go`}`);
     },
     [onDone, onMatch],
   );
@@ -101,8 +101,8 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
     ? ''
     : board.sparks === 2
       ? armed === 1
-        ? 'Pick the second piece.'
-        : 'Light two pieces at once.'
+        ? 'Now pick the second piece.'
+        : 'Two sparks today: pick two pieces to light together.'
       : 'Tap a piece to light it. Hold to see its blast.';
 
   const share = done
@@ -156,7 +156,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
         <section className="fuse-result">
           {done && (
             <>
-              <h2>{done.swept ? `Swept on match ${done.swept}` : `${Math.round(done.best * 100)}% cleared`}</h2>
+              <h2>{done.swept ? `Swept on match ${done.swept}` : `No sweep · best ${Math.round(done.best * 100)}%`}</h2>
               <pre>{share}</pre>
             </>
           )}
@@ -168,7 +168,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
               </button>
               {heat?.some((n) => n > 0) && (
                 <button className="alt" onClick={() => setShowHeat(!showHeat)}>
-                  {showHeat ? 'Hide where Reddit lit first' : 'Where Reddit lit first'}
+                  {showHeat ? 'Hide the heatmap' : 'See where Reddit lit first'}
                 </button>
               )}
             </>
@@ -179,11 +179,11 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
               onClick={() => {
                 setPractice(true);
                 setDone(null);
-                setMsg('Practice: not scored.');
+                setMsg("Practice round. It doesn't count, so try anything.");
                 stage.current?.reset();
               }}
             >
-              Find the sweep (practice)
+              Practice: find the sweep
             </button>
           )}
         </section>

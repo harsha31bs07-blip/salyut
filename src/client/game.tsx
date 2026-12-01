@@ -27,7 +27,10 @@ export const App = () => {
         setDay(d);
         if (d.sweptOn != null) void trpc.stats.get.query().then(setStats);
       })
-      .catch((e: unknown) => setError(String(e)));
+      .catch((e: unknown) => {
+        console.error('day not loaded', e);
+        setError('load');
+      });
   }, []);
 
   const onMatch = useCallback((no: number, r: MatchResult) => {
@@ -40,7 +43,7 @@ export const App = () => {
       .catch((e: unknown) => console.error('match not recorded', e));
   }, []);
 
-  if (error) return <p className="fuse-msg">Could not load today's board. {error}</p>;
+  if (error) return <p className="fuse-msg">Couldn't load today's board. Close and reopen the post to try again.</p>;
   if (!day) return <p className="fuse-msg">Loading…</p>;
 
   const title = `${GAME_NAME} #${day.number}`;
@@ -78,7 +81,7 @@ export const App = () => {
               .catch(() => setShared('failed'));
           }}
         >
-          {shared === 'posted' ? 'Posted to comments' : shared === 'failed' ? 'Try posting again' : 'Post result as a comment'}
+          {shared === 'posted' ? 'Posted to comments ✓' : shared === 'failed' ? 'Try posting again' : 'Post result as a comment'}
         </button>
       )}
     </FuseGame>
