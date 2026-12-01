@@ -17,11 +17,13 @@ export interface FuseGameProps {
   /** Each scored match, as soon as it is known (1-based). */
   onMatch?(no: number, r: MatchResult): void;
   onDone?(r: FuseResult, matches: MatchResult[]): void;
+  /** First-tap counts per piece; when given, the result offers a heatmap toggle. */
+  heat?: number[] | null;
   /** Extra content under the result (stats, share). */
   children?: ReactNode;
 }
 
-export function FuseGame({ board, title, subtitle, played, onMatch, onDone, children }: FuseGameProps) {
+export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat, children }: FuseGameProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -31,6 +33,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, chil
   const [msg, setMsg] = useState('');
   const [muted, setMute] = useState(isMuted());
   const [done, setDone] = useState<FuseResult | null>(() => summary(matches));
+  const [showHeat, setShowHeat] = useState(false);
   const state = useRef({ matches, practice });
   useEffect(() => {
     state.current = { matches, practice };
@@ -71,6 +74,10 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, chil
       s.destroy();
     };
   }, [board, onResult]);
+
+  useEffect(() => {
+    stage.current?.showHeat(showHeat && done && !practice ? (heat ?? null) : null);
+  }, [showHeat, heat, done, practice]);
 
   const used = matches.length;
   useEffect(() => {
@@ -118,14 +125,26 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, chil
         </div>
       </header>
       <canvas ref={canvas} className="fuse-canvas" />
-      <p className="fuse-msg">{done ? '' : msg || hint}</p>
+      {!done && <p className="fuse-msg">{msg || hint}</p>}
       {(done || practice) && (
         <section className="fuse-result">
           {done && (
             <>
               <h2>{done.swept ? `Swept on match ${done.swept}` : `${Math.round(done.best * 100)}% cleared`}</h2>
               <pre>{share}</pre>
-              <button onClick={() => void navigator.clipboard?.writeText(share)}>Copy result</button>
+            </>
+          )}
+          {children}
+          {done && (
+            <>
+              <button className="alt" onClick={() => void navigator.clipboard?.writeText(share)}>
+                Copy result
+              </button>
+              {heat?.some((n) => n > 0) && (
+                <button className="alt" onClick={() => setShowHeat(!showHeat)}>
+                  {showHeat ? 'Hide where Reddit lit first' : 'Where Reddit lit first'}
+                </button>
+              )}
             </>
           )}
           {done && !practice && (
@@ -141,7 +160,6 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, chil
               Find the sweep (practice)
             </button>
           )}
-          {children}
         </section>
       )}
     </div>

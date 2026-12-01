@@ -119,6 +119,8 @@ export class Stage {
   /** Text slammed onto the board after a sweep. */
   stampText = 'SWEPT';
   private shake = 0;
+  /** First-tap counts per piece (the community heatmap), drawn over the board when set. */
+  private heat: number[] | null = null;
   private boardFlash = 0;
   private raf = 0;
   private press: { idx: number; timer: number; long: boolean } | null = null;
@@ -183,6 +185,7 @@ export class Stage {
 
   /** Fresh board for a new match (also used for practice). */
   reset(): void {
+    this.heat = null;
     this.gone.fill(0);
     this.hit.fill(0);
     this.armed = [];
@@ -269,6 +272,17 @@ export class Stage {
     if (this.armed.length === this.board.sparks) this.fire([...this.armed]);
   }
 
+  /** Overlay where everyone's first tap landed (counts per piece), or clear it with null. */
+  showHeat(counts: number[] | null): void {
+    if (!counts?.some((n) => n > 0)) {
+      this.heat = null;
+      return;
+    }
+    // Bring the whole board back (a sweep leaves it empty) so the heat sits on the pieces.
+    this.reset();
+    this.heat = counts;
+  }
+
   /** Light pieces without a tap (the splash demo). Ignored while a match runs. */
   play(starts: number[]): void {
     if (!this.busy) this.fire(starts);
@@ -277,6 +291,7 @@ export class Stage {
   // ---- a match ----
 
   private fire(starts: number[]): void {
+    this.heat = null;
     this.gone.fill(0);
     this.hit.fill(0);
     this.duds = [];
@@ -739,12 +754,43 @@ export class Stage {
 
     if (this.stampAt > 0 && now >= this.stampAt) this.drawStamp(now - this.stampAt);
 
+    if (this.heat) this.drawHeat();
+
     if (this.boardFlash) {
       ctx.globalAlpha = 0.35 * this.boardFlash;
       ctx.fillStyle = t.gold;
       ctx.fillRect(0, 0, W, H);
       ctx.globalAlpha = 1;
     }
+  }
+
+  private drawHeat(): void {
+    const { ctx, cell: c, board: b, theme: t } = this;
+    const counts = this.heat!;
+    const max = Math.max(...counts);
+    const total = counts.reduce((a, n) => a + n, 0) || 1;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillRect(0, 0, c * b.w, c * b.h);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = `800 ${Math.round(c * 0.3)}px ui-rounded, system-ui, sans-serif`;
+    b.pieces.forEach((p, i) => {
+      const n = counts[i] ?? 0;
+      if (!n) return;
+      const k = n / max;
+      const cx = (p.x + 0.5) * c;
+      const cy = (p.y + 0.5) * c;
+      ctx.globalAlpha = 0.35 + 0.55 * k;
+      ctx.fillStyle = k > 0.66 ? t.red : k > 0.33 ? t.gold : t.teal;
+      ctx.beginPath();
+      ctx.arc(cx, cy, c * (0.22 + 0.3 * k), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = t.ink;
+      ctx.fillText(`${Math.round((n / total) * 100)}%`, cx, cy);
+    });
+    ctx.restore();
   }
 
   /** Riso stamp: slams in from large with overshoot, two inks nudged apart. */

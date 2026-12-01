@@ -4,32 +4,13 @@ import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
 import { FuseGame } from './fuse/FuseGame';
+import { Stats } from './fuse/Stats';
 import { summary, toResult, type FuseResult } from './fuse/result';
 import type { MatchResult } from './fuse/stage';
 import { GAME_NAME, type DailyGet, type DayStats, type MatchPlay } from '../shared/api';
 
 const fmtDate = (date: string) =>
   new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
-
-function Stats({ stats, mine }: { stats: DayStats; mine: number | null }) {
-  const total = stats.hist.reduce((a, b) => a + b, 0) || 1;
-  const rows = [1, 2, 3, 0] as const;
-  return (
-    <div className="fuse-stats">
-      <p>
-        {stats.players + stats.anon} finished today
-        {stats.firstSweeper && <> · first sweep by u/{stats.firstSweeper}</>}
-      </p>
-      {rows.map((i) => (
-        <div key={i} className={`fuse-hist${mine === i ? ' mine' : ''}`}>
-          <span>{i ? `match ${i}` : 'no sweep'}</span>
-          <i style={{ width: `${Math.max(2, (stats.hist[i] / total) * 100)}%` }} />
-          <b>{Math.round((stats.hist[i] / total) * 100)}%</b>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 export const App = () => {
   const [day, setDay] = useState<DailyGet | null>(null);
@@ -77,6 +58,7 @@ export const App = () => {
       played={day.matches}
       onMatch={onMatch}
       onDone={setResult}
+      heat={stats?.taps ?? null}
     >
       {last?.firstSweeper && <p className="fuse-first">First sweep of the day. That was you.</p>}
       {streak && (
