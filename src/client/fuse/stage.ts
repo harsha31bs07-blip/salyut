@@ -4,11 +4,14 @@
 import { blastCells, edges, run, type Board, type Piece } from '../../shared/fuse/index';
 import { playBurst, playFizz, playFizzle, playRewind, playStamp, playSweep, playTick, playWave } from './audio';
 import { hapticBang, hapticFizzle, hapticSweep, hapticTap, hapticWave } from './haptics';
+import { getPrefs } from './prefs';
 
 /** Time between waves, ms. */
 const WAVE_MS = 115;
 /** Rewind step per wave after a fizzle, ms. */
 const REW_MS = 60;
+/** Live particle cap for low-end phones; the oldest particle goes first. */
+const MAX_PARTICLES = 250;
 const easeOutBack = (x: number): number => 1 + 2.7 * (x - 1) ** 3 + 1.7 * (x - 1) ** 2;
 const easeInBack = (x: number): number => 2.7 * x ** 3 - 1.7 * x ** 2;
 
@@ -43,6 +46,8 @@ interface Shell {
   color: string;
   /** Pieces in the blast, as cells, used for comets and streaks. */
   life: number;
+  /** Flash strength 0..1 (limited for WCAG 2.3.1 and the reduce-flash setting). */
+  flash: number;
 }
 interface Link {
   from: number;
@@ -126,6 +131,10 @@ export class Stage {
   private press: { idx: number; timer: number; long: boolean } | null = null;
   private dead = false;
   reduced = false;
+  /** Reduce flashing: no board flash, faint salute flashes. */
+  noFlash = false;
+  /** Real times of recent big flashes (at most 3 per second). */
+  private flashes: number[] = [];
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -145,7 +154,9 @@ export class Stage {
     this.index();
     const mq = matchMedia('(prefers-color-scheme: dark)');
     this.theme = mq.matches ? DARK : LIGHT;
-    this.reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const pr = getPrefs();
+    this.reduced = pr.motion;
+    this.noFlash = pr.flash;
     canvas.addEventListener('pointerdown', this.down);
     canvas.addEventListener('pointerup', this.up);
     canvas.addEventListener('pointercancel', this.cancel);
@@ -330,12 +341,13 @@ export class Stage {
     const a = this.anim!;
     const wave = a.waves[wi]!;
     const now = this.st;
+    const flash = wave.some((i) => this.board.pieces[i]!.k === 'cracker') ? this.flashBudget() : 1;
     for (const i of wave) {
       const p = this.board.pieces[i]!;
       this.gone[i] = 1;
       this.goneAt[i] = now;
       this.burst(p, wi);
-      this.shells.push({ p, t0: now, color: this.kindColor(p), life: p.k === 'cracker' ? 480 : 540 });
+      this.shells.push({ p, t0: now, color: this.kindColor(p), life: p.k === 'cracker' ? 480 : 540, flash });
       this.stamp(p);
       for (const l of a.links) if (l.to === i && l.wave === wi) this.fuseLine(l.from, i);
       for (const j of this.e[i]!) {
@@ -361,7 +373,7 @@ export class Stage {
     const swept = a.count === n;
     const result = { starts: a.starts, count: a.count, n, swept };
     if (swept) {
-      this.boardFlash = 0.4;
+      if (this.flashBudget() === 1) this.boardFlash = 0.4;
       playSweep();
       hapticSweep();
       this.launchFinale();
@@ -380,6 +392,22 @@ export class Stage {
       this.rewind = { t0: this.st, waves: a.waves, end: this.st + a.waves.length * REW_MS + 260 };
       playRewind();
     }, 1300);
+  }
+
+  /** Strength for the next big flash: full while under 3 per second (WCAG 2.3.1), faint otherwise. */
+  private flashBudget(): number {
+    if (this.noFlash) return 0.25;
+    const t = performance.now();
+    this.flashes = this.flashes.filter((f) => t - f < 1000);
+    if (this.flashes.length >= 3) return 0.3;
+    this.flashes.push(t);
+    return 1;
+  }
+
+  /** Add a particle; when the cap is reached the oldest one goes. */
+  private emit(p: Particle): void {
+    if (this.particles.length >= MAX_PARTICLES) this.particles.shift();
+    this.particles.push(p);
   }
 
   /** Shells rise off the bottom and burst over the board, then the stamp slams down. */
@@ -408,7 +436,7 @@ export class Stage {
       for (let i = 0; i < m; i++) {
         const ang = (i / m) * Math.PI * 2;
         const sp = this.cell * (3.2 + Math.random() * 1.2);
-        this.particles.push({
+        this.emit({
           x: r.x, y: r.ty, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, age: 0,
           life: 700 + Math.random() * 500, color: i % 3 ? r.color : this.theme.gold, size: 2 + Math.random() * 2.5,
         });
@@ -453,7 +481,7 @@ export class Stage {
     const c = this.cell;
     if (!dud) playFizz();
     for (let k = 0; k < (this.reduced ? 2 : 6); k++)
-      this.particles.push({
+      this.emit({
         x: (p.x + 0.5) * c + (Math.random() - 0.5) * c * 0.4, y: (p.y + 0.3) * c, vx: (Math.random() - 0.5) * c * 0.6,
         vy: -c * (0.6 + Math.random() * 0.8), age: 0, life: 700 + Math.random() * 500,
         color: dud ? '#8a7d72' : '#b9d4e0', size: c * 0.18, smoke: true,
@@ -541,7 +569,7 @@ export class Stage {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const s = c * (1.2 + Math.random() * 3.2);
-      this.particles.push({
+      this.emit({
         x: cx, y: cy, vx: Math.cos(a) * s, vy: Math.sin(a) * s - c * 0.6, age: 0,
         life: 380 + Math.random() * 380, color: cols[i % 3]!, size: 1.4 + Math.random() * 2.4,
       });
@@ -586,7 +614,10 @@ export class Stage {
         p.vy = p.vy * d + grav;
       }
     }
-    this.particles = this.particles.filter((p) => p.age < p.life);
+    // compact in place: no new array every frame
+    let live = 0;
+    for (const p of this.particles) if (p.age < p.life) this.particles[live++] = p;
+    this.particles.length = live;
     this.shells = this.shells.filter((s) => now - s.t0 < s.life);
     this.shake *= Math.pow(0.92, rdt / 16);
     if (this.shake < 0.01) this.shake = 0;
@@ -833,7 +864,7 @@ export class Stage {
     ctx.lineCap = 'round';
     if (p.k === 'cracker') {
       const f0 = Math.max(0, 1 - k * 2.6);
-      const flash = f0 * f0 * (3 - 2 * f0);
+      const flash = f0 * f0 * (3 - 2 * f0) * s.flash;
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, c * 1.4);
       g.addColorStop(0, `rgba(255,236,150,${0.95 * flash})`);
       g.addColorStop(0.18, `rgba(255,200,80,${0.6 * flash})`);

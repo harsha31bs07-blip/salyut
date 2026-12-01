@@ -5,6 +5,7 @@ import { MATCHES, type PlayedMatch } from '../../shared/api';
 import { summary, toResult, type FuseResult } from './result';
 import { isMuted, setMuted, unlockAudio } from './audio';
 import { unlockHaptics } from './haptics';
+import { getPrefs, setPref, type Prefs } from './prefs';
 import { Stage, type MatchResult } from './stage';
 import './fuse.css';
 
@@ -34,6 +35,8 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
   const [muted, setMute] = useState(isMuted());
   const [done, setDone] = useState<FuseResult | null>(() => summary(matches));
   const [showHeat, setShowHeat] = useState(false);
+  const [prefs, setPrefs] = useState<Prefs>(getPrefs);
+  const [opts, setOpts] = useState(false);
   const state = useRef({ matches, practice });
   useEffect(() => {
     state.current = { matches, practice };
@@ -76,6 +79,16 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
   }, [board, onResult]);
 
   useEffect(() => {
+    if (!stage.current) return;
+    stage.current.reduced = prefs.motion;
+    stage.current.noFlash = prefs.flash;
+  }, [prefs, board]);
+  const toggle = (k: keyof Prefs) => {
+    setPref(k, !prefs[k]);
+    setPrefs({ ...prefs, [k]: !prefs[k] });
+  };
+
+  useEffect(() => {
     stage.current?.showHeat(showHeat && done && !practice ? (heat ?? null) : null);
   }, [showHeat, heat, done, practice]);
 
@@ -112,8 +125,11 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
           ) : (
             Array.from({ length: MATCHES }, (_, i) => <i key={i} className={i < used ? 'spent' : ''} />)
           )}
+          <button className="fuse-icon" aria-label="Settings" aria-expanded={opts} onClick={() => setOpts(!opts)}>
+            ⚙️
+          </button>
           <button
-            className="fuse-mute"
+            className="fuse-icon"
             aria-label={muted ? 'Sound off' : 'Sound on'}
             onClick={() => {
               setMuted(!muted);
@@ -124,6 +140,16 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
           </button>
         </div>
       </header>
+      {opts && (
+        <div className="fuse-opts">
+          <label>
+            <input type="checkbox" checked={prefs.motion} onChange={() => toggle('motion')} /> Reduce motion
+          </label>
+          <label>
+            <input type="checkbox" checked={prefs.flash} onChange={() => toggle('flash')} /> Reduce flashing
+          </label>
+        </div>
+      )}
       <canvas ref={canvas} className="fuse-canvas" />
       {!done && <p className="fuse-msg">{msg || hint}</p>}
       {(done || practice) && (

@@ -23,17 +23,21 @@ export interface FuseBand {
   noSingle?: boolean;
   /** Fewest waves in the first winning match (spectacle). */
   minWaves: number;
+  /** Median pieces a single-piece match clears, as a share of the board (sparks 2: both sparks must matter). */
+  maxMedian: number;
+  /** Most pieces no blast reaches (each one is a forced spark). */
+  maxForced?: number;
 }
 
 /** Index = UTC weekday, 0 = Sunday. */
 export const FUSE_BANDS: readonly FuseBand[] = [
-  { name: 'Sun', n: [24, 28], sparks: 2, rockets: [2, 3], damp: [2, 4], maxWinners: 2, noSingle: true, minWaves: 6 },
-  { name: 'Mon', n: [10, 12], sparks: 1, rockets: [0, 0], damp: [0, 0], maxWinners: 3, minWaves: 4 },
-  { name: 'Tue', n: [13, 15], sparks: 1, rockets: [0, 1], damp: [0, 0], maxWinners: 2, minWaves: 5 },
-  { name: 'Wed', n: [15, 18], sparks: 1, rockets: [1, 2], damp: [0, 0], maxWinners: 2, trap: true, minWaves: 5 },
-  { name: 'Thu', n: [18, 21], sparks: 1, rockets: [1, 3], damp: [0, 0], maxWinners: 1, unique: true, trap: true, minWaves: 6 },
-  { name: 'Fri', n: [18, 22], sparks: 1, rockets: [1, 3], damp: [2, 3], maxWinners: 1, unique: true, minWaves: 6 },
-  { name: 'Sat', n: [20, 24], sparks: 2, rockets: [1, 3], damp: [0, 0], maxWinners: 3, noSingle: true, minWaves: 5 },
+  { name: 'Sun', n: [24, 28], sparks: 2, rockets: [2, 3], damp: [2, 4], maxWinners: 2, noSingle: true, minWaves: 6, maxMedian: 0.7, maxForced: 1 },
+  { name: 'Mon', n: [10, 12], sparks: 1, rockets: [0, 0], damp: [0, 0], maxWinners: 3, minWaves: 4, maxMedian: 0.4 },
+  { name: 'Tue', n: [13, 15], sparks: 1, rockets: [0, 1], damp: [0, 0], maxWinners: 2, minWaves: 5, maxMedian: 0.4 },
+  { name: 'Wed', n: [15, 18], sparks: 1, rockets: [1, 2], damp: [0, 0], maxWinners: 2, trap: true, minWaves: 5, maxMedian: 0.4 },
+  { name: 'Thu', n: [18, 21], sparks: 1, rockets: [1, 3], damp: [0, 0], maxWinners: 1, unique: true, trap: true, minWaves: 6, maxMedian: 0.4 },
+  { name: 'Fri', n: [18, 22], sparks: 1, rockets: [1, 3], damp: [2, 3], maxWinners: 1, unique: true, minWaves: 6, maxMedian: 0.4 },
+  { name: 'Sat', n: [20, 24], sparks: 2, rockets: [1, 3], damp: [0, 0], maxWinners: 3, noSingle: true, minWaves: 5, maxMedian: 0.7, maxForced: 1 },
 ];
 
 export const bandForDate = (date: string): FuseBand => FUSE_BANDS[new Date(date + 'T00:00:00Z').getUTCDay()]!;
@@ -131,7 +135,11 @@ export function meets(b: Board, band: FuseBand, sol: Solution, e: number[][]): b
   if (!sol.sweeps.length || sol.sweeps.length > band.maxWinners) return false;
   if (band.unique && sol.sweeps.length !== 1) return false;
   if (band.noSingle && sol.single.some((c) => c === n)) return false;
-  if (band.sparks === 1 && median(sol.single) > 0.4 * n) return false;
+  if (median(sol.single) > band.maxMedian * n) return false;
+  if (band.maxForced !== undefined) {
+    const hit = new Set(e.flat());
+    if (n - hit.size > band.maxForced) return false;
+  }
   if (band.trap) {
     const big = Math.max(...e.map((x) => x.length));
     const winners = new Set(sol.sweeps.flat());
