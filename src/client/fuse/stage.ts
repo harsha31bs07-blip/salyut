@@ -142,6 +142,9 @@ export class Stage {
     private hooks: StageHooks,
   ) {
     this.ctx = canvas.getContext('2d')!;
+    // Canvas text does not trigger webfont loads by itself.
+    void document.fonts?.load("800 20px 'Baloo 2'");
+    void document.fonts?.load("20px 'Bungee'");
     this.at = new Int16Array(board.w * board.h);
     this.e = edges(board);
     this.gone = new Uint8Array(board.pieces.length);
@@ -774,7 +777,7 @@ export class Stage {
         ctx.scale(pop, pop);
         ctx.globalAlpha = fade;
         ctx.textBaseline = 'top';
-        ctx.font = `800 ${Math.round(c * 0.8)}px ui-rounded, system-ui, sans-serif`;
+        ctx.font = `800 ${Math.round(c * 0.8)}px 'Baloo 2', ui-rounded, system-ui, sans-serif`;
         ctx.fillStyle = t.ink;
         ctx.fillText(String(this.combo.n), 1.5, 1.2);
         ctx.fillStyle = t.gold;
@@ -805,7 +808,7 @@ export class Stage {
     ctx.fillRect(0, 0, c * b.w, c * b.h);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 ${Math.round(c * 0.3)}px ui-rounded, system-ui, sans-serif`;
+    ctx.font = `800 ${Math.round(c * 0.3)}px 'Baloo 2', ui-rounded, system-ui, sans-serif`;
     b.pieces.forEach((p, i) => {
       const n = counts[i] ?? 0;
       if (!n) return;
@@ -835,7 +838,7 @@ export class Stage {
     ctx.rotate(-0.12);
     ctx.scale(sc * squash, sc / squash);
     ctx.globalAlpha = Math.min(1, age / 80);
-    ctx.font = '900 ' + Math.round(c * 0.62) + 'px ui-rounded, system-ui, sans-serif';
+    ctx.font = Math.round(c * 0.62) + "px 'Bungee', 'Baloo 2', system-ui, sans-serif";
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const text = this.stampLabel;
