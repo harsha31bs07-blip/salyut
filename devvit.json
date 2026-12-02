@@ -24,8 +24,8 @@
   "menu": {
     "items": [
       {
-        "label": "Create today's Fuse post",
-        "description": "Fuse",
+        "label": "Create today's Salyut post",
+        "description": "Salyut",
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-create"

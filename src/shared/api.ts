@@ -1,7 +1,7 @@
 // Request/response shapes shared by the Fuse server and client. No server imports here.
 import type { Board } from './fuse/board';
 
-export const GAME_NAME = 'Fuse';
+export const GAME_NAME = 'Salyut';
 export const MATCHES = 3;
 
 export interface PlayedMatch {

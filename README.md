@@ -1,11 +1,13 @@
-# Fuse
+# Salyut
 
 A daily chain-reaction puzzle for Reddit. Every day there is one new board, the same for everyone. Light the right piece
 and the whole board goes up in one chain. You get three matches to find it.
 
+*Salyut* (салют, "sal-YOOT") is Russian for a fireworks salute.
+
 ## How to play
 
-1. Open today's Fuse post and tap **Play**.
+1. Open today's Salyut post and tap **Play**.
 2. Tap a piece to light it. Hold a piece to see what its blast will reach.
 3. Every piece the blast reaches lights too, and the chain keeps going until nothing new catches.
 4. Clear every piece with one match and the board is **swept**. You have three matches a day; your score is the match
@@ -32,14 +34,14 @@ Sharing is optional. It never affects your game.
 
 ## For moderators
 
-- Install the app on your subreddit. A new Fuse post is created every day at 00:00 UTC.
-- To create today's post by hand, use the subreddit menu item **Create today's Fuse post** (moderators only).
+- Install the app on your subreddit. A new Salyut post is created every day at 00:00 UTC.
+- To create today's post by hand, use the subreddit menu item **Create today's Salyut post** (moderators only).
 - The app account pins one comment in each daily post that score comments reply to, so the comment section stays
   readable.
 
 ## Data and privacy
 
-Fuse stores only what the game needs, in the app's own Reddit-hosted storage:
+Salyut stores only what the game needs, in the app's own Reddit-hosted storage:
 
 - your Reddit user ID with your matches, result and streak for each day;
 - the username of the first person to sweep each day, shown on that day's post ("first sweep by u/...");

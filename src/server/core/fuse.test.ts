@@ -152,8 +152,8 @@ test('daily post: one per date, mapped both ways', async () => {
   expect(b).toBe(a);
   expect(await redis.get('daypost:2026-12-03')).toBe(a);
   expect(await redis.get(`postdate:${a}`)).toBe('2026-12-03');
-  expect(postTitle('2026-12-03', 3)).toBe('Fuse #3 · Thu 3 Dec');
-  expect(submit).toHaveBeenCalledExactlyOnceWith({ id: a, text: 'Share your Fuse results here 👇', runAs: 'APP' });
+  expect(postTitle('2026-12-03', 3)).toBe('Salyut #3 · Thu 3 Dec');
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ id: a, text: 'Share your Salyut results here 👇', runAs: 'APP' });
   expect(distinguish).toHaveBeenCalledExactlyOnceWith(true);
   await expect(createDailyPost('2020-01-01')).rejects.toThrow();
 });
@@ -164,13 +164,13 @@ test('score share previews the saved result and posts it once as a reply to the 
   await redis.set(`postdate:${postId}`, one.date);
   await runWithContext({ ...context, postId }, async () => {
     await caller.match.play({ no: 1, starts: sweep(one) });
-    const text = 'Fuse #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨';
+    const text = 'Salyut #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨';
     expect(await caller.comment.preview()).toBe(text);
     expect(submit).not.toHaveBeenCalled();
     expect(await caller.comment.share()).toEqual({ id: 't1_score' });
     expect(await caller.comment.share()).toEqual({ id: 't1_score' });
     expect(submit.mock.calls).toEqual([
-      [{ id: postId, text: 'Share your Fuse results here 👇', runAs: 'APP' }],
+      [{ id: postId, text: 'Share your Salyut results here 👇', runAs: 'APP' }],
       [{ id: 't1_sticky', text, runAs: 'USER' }],
     ]);
     expect(distinguish).toHaveBeenCalledExactlyOnceWith(true);
@@ -203,7 +203,7 @@ test('a finished day without a sweep shares the best percentage and all three ro
   const row = '🟧'.repeat(filled) + '⬛'.repeat(6 - filled);
   expect(submit).toHaveBeenLastCalledWith({
     id: 't1_sticky',
-    text: `Fuse #1 · ${Math.round(best * 100)}% best\n\n${row}  \n${row}  \n${row}`,
+    text: `Salyut #1 · ${Math.round(best * 100)}% best\n\n${row}  \n${row}  \n${row}`,
     runAs: 'USER',
   });
 });
@@ -224,7 +224,7 @@ test('share reuses the existing app sticky on a Redis cache miss', async () => {
     id: 't1_existing',
     parentId: postId,
     authorName: context.appName,
-    body: 'Share your Fuse results here 👇',
+    body: 'Share your Salyut results here 👇',
     stickied: true,
   }]);
   const who = user(1);
@@ -232,7 +232,7 @@ test('share reuses the existing app sticky on a Redis cache miss', async () => {
   await shareScore(one, who.userId, postId);
   expect(submit).toHaveBeenCalledExactlyOnceWith({
     id: 't1_existing',
-    text: 'Fuse #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨',
+    text: 'Salyut #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨',
     runAs: 'USER',
   });
   expect(distinguish).not.toHaveBeenCalled();

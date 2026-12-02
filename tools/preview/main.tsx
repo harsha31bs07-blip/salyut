@@ -16,7 +16,7 @@ createRoot(document.getElementById('root')!).render(
   <FuseGame
     key={day.date}
     board={day.board as Board}
-    title={`Fuse #${pack.days.indexOf(day) + 1}`}
+    title={`Salyut #${pack.days.indexOf(day) + 1}`}
     subtitle={`${day.band} ${day.date}${q.has('cheat') ? ' · sweep ' + JSON.stringify(day.sweeps[0]) : ''}`}
     onDone={(r) => console.log('done', r)}
     heat={crowd ? heat : null}

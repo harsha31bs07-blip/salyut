@@ -205,7 +205,7 @@ async function commentOnce(key: string, create: () => Promise<Comment['id']>): P
   throw new Error('comment is still being posted');
 }
 
-const STICKY_TEXT = 'Share your Fuse results here 👇';
+const STICKY_TEXT = 'Share your Salyut results here 👇';
 
 export function scoreSticky(postId: `t3_${string}`): Promise<Comment['id']> {
   return commentOnce(`sticky:${postId}`, async () => {
