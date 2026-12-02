@@ -1,10 +1,11 @@
 // Fuse daily play: the server re-runs every match with the shared board rules and records the day.
-import { redis } from '@devvit/web/server';
+import { context, reddit, redis, type Comment } from '@devvit/web/server';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
 import type { DailyGet, DayStats, MatchPlay, PlayedMatch, Streak } from '../../shared/api';
-import { MATCHES } from '../../shared/api';
+import { GAME_NAME, MATCHES } from '../../shared/api';
+import { summary, toResult } from '../../shared/fuse/result';
 
 export interface Day {
   date: string;
@@ -38,6 +39,8 @@ export interface Who {
 
 export class PlayError extends Error {}
 
+const RETENTION_SECONDS = 30 * 24 * 60 * 60;
+
 const k = {
   plays: (d: string) => `plays:${d}`,
   anon: (d: string) => `anon:${d}`,
@@ -63,7 +66,8 @@ async function getStreak(userId: string): Promise<Streak | null> {
 
 export async function dailyGet(day: Day, who: Who): Promise<DailyGet> {
   await redis.incrBy(k.plays(day.date), 1);
-  const base = { ...day, username: who.username };
+  await redis.expire(k.plays(day.date), RETENTION_SECONDS);
+  const base = { ...day, signedIn: !!who.userId, username: who.username };
   if (!who.userId) return { ...base, matches: [], sweptOn: null, streak: null };
   const [matches, done, streak] = await Promise.all([
     myMatches(day.date, who.userId),
@@ -99,7 +103,10 @@ export async function playMatch(day: Day, who: Who, no: number, starts: number[]
   });
 
   if (!who.userId) {
-    if (ends) await redis.incrBy(k.anon(day.date), 1);
+    if (ends) {
+      await redis.incrBy(k.anon(day.date), 1);
+      await redis.expire(k.anon(day.date), RETENTION_SECONDS);
+    }
     return result(ends ? (swept ? no : 0) : null);
   }
 
@@ -116,13 +123,23 @@ export async function playMatch(day: Day, who: Who, no: number, starts: number[]
 
   const added = await redis.hSetNX(k.matches(day.date, uid), String(no), JSON.stringify({ starts: s, count }));
   if (!added) return playMatch(day, who, no, starts);
-  if (no === 1) await Promise.all(s.map((i) => redis.hIncrBy(k.taps(day.date), String(i), 1)));
-  if (!ends) return result(null);
+  await redis.expire(k.matches(day.date, uid), RETENTION_SECONDS);
+  if (no === 1) {
+    await Promise.all(s.map((i) => redis.hIncrBy(k.taps(day.date), String(i), 1)));
+    await redis.expire(k.taps(day.date), RETENTION_SECONDS);
+  }
+  if (!ends) {
+    await redis.expire(k.streak(uid), RETENTION_SECONDS);
+    return result(null);
+  }
 
   const sweptOn = swept ? no : 0;
   if (!(await redis.hSetNX(k.done(day.date), uid, String(sweptOn)))) return result(sweptOn, false, await getStreak(uid));
+  await redis.expire(k.done(day.date), RETENTION_SECONDS);
   await redis.hIncrBy(k.hist(day.date), String(sweptOn), 1);
+  await redis.expire(k.hist(day.date), RETENTION_SECONDS);
   const firstSweeper = swept && (await redis.hSetNX(k.first(day.date), 'name', who.username ?? 'someone')) === 1;
+  if (firstSweeper) await redis.expire(k.first(day.date), RETENTION_SECONDS);
   return result(sweptOn, firstSweeper, await bumpStreak(uid, day.date));
 }
 
@@ -140,15 +157,75 @@ export async function bumpStreak(userId: string, date: string): Promise<Streak> 
     let best = Number(s.best ?? 0);
     if (last >= date) {
       await tx.unwatch();
+      await redis.expire(key, RETENTION_SECONDS);
       return { cur, best };
     }
     cur = last === addDays(date, -1) ? cur + 1 : 1;
     best = Math.max(best, cur);
     await tx.multi();
     await tx.hSet(key, { cur: String(cur), best: String(best), last: date });
+    await tx.expire(key, RETENTION_SECONDS);
     if (await tx.exec()) return { cur, best };
   }
   throw new PlayError('streak busy, try again');
+}
+
+export async function scoreComment(day: Day, userId: string): Promise<string> {
+  const matches = await myMatches(day.date, userId);
+  const result = summary(matches.map((m) => toResult(m, day.board.pieces.length)));
+  if (!result) throw new PlayError('finish the day before sharing');
+  const score = result.swept ? `swept on match ${result.swept}` : `${Math.round(result.best * 100)}% best`;
+  return `${GAME_NAME} #${day.number} · ${score}\n\n${result.rows.split('\n').join('  \n')}`;
+}
+
+// The claim and its expiry are set together. Concurrent callers wait for the comment ID.
+async function commentOnce(key: string, create: () => Promise<Comment['id']>): Promise<Comment['id']> {
+  const claim = `pending:${crypto.randomUUID()}`;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    let value = await redis.get(key);
+    if (!value) {
+      await redis.set(key, claim, { nx: true, expiration: new Date(Date.now() + 60_000) });
+      value = await redis.get(key);
+    }
+    if (value?.startsWith('t1_')) return value as Comment['id'];
+    if (value === claim) {
+      let id;
+      try {
+        id = await create();
+      } catch (e) {
+        await redis.del(key);
+        throw e;
+      }
+      await redis.set(key, id, { expiration: new Date(Date.now() + RETENTION_SECONDS * 1000) });
+      await redis.expire(key, RETENTION_SECONDS);
+      return id;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error('comment is still being posted');
+}
+
+const STICKY_TEXT = 'Share your Fuse results here 👇';
+
+export function scoreSticky(postId: `t3_${string}`): Promise<Comment['id']> {
+  return commentOnce(`sticky:${postId}`, async () => {
+    // Recover the app's thread after the cache expires or a failed distinguish.
+    const comments = await reddit.getComments({ postId, depth: 1 }).get(25);
+    const existing = comments.find((c) => c.parentId === postId && c.authorName === context.appName && c.body === STICKY_TEXT);
+    const comment = existing ?? await reddit.submitComment({ id: postId, text: STICKY_TEXT, runAs: 'APP' });
+    if (!comment.stickied) await comment.distinguish(true);
+    return comment.id;
+  });
+}
+
+export async function shareScore(day: Day, userId: string, postId: `t3_${string}`): Promise<{ id: string }> {
+  const key = `share:${day.date}:${userId}`;
+  const id = await commentOnce(key, async () => {
+    const text = await scoreComment(day, userId);
+    const sticky = await scoreSticky(postId);
+    return (await reddit.submitComment({ id: sticky, text, runAs: 'USER' })).id;
+  });
+  return { id };
 }
 
 export async function dayStats(day: Day): Promise<DayStats> {

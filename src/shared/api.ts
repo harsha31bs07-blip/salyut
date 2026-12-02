@@ -19,6 +19,7 @@ export interface DailyGet {
   number: number;
   band: string;
   board: Board;
+  signedIn: boolean;
   username: string | null;
   /** The caller's matches so far today (empty when logged out). */
   matches: PlayedMatch[];

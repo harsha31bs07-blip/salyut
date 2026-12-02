@@ -2,9 +2,12 @@
 // Rules come from the shared engine; this file only animates what run() says.
 
 import { blastCells, edges, run, type Board, type Piece } from '../../shared/fuse/index';
+import type { MatchResult } from '../../shared/fuse/result';
 import { playBurst, playFizz, playFizzle, playRewind, playStamp, playSweep, playTick, playWave } from './audio';
 import { hapticBang, hapticFizzle, hapticSweep, hapticTap, hapticWave } from './haptics';
 import { getPrefs } from './prefs';
+
+export type { MatchResult } from '../../shared/fuse/result';
 
 /** Time between waves, ms. */
 const WAVE_MS = 115;
@@ -73,13 +76,6 @@ interface Rocket {
   t0: number;
   color: string;
   done: boolean;
-}
-
-export interface MatchResult {
-  starts: number[];
-  count: number;
-  n: number;
-  swept: boolean;
 }
 
 export interface StageHooks {

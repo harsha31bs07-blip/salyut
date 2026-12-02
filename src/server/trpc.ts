@@ -3,7 +3,7 @@ import { context, reddit } from '@devvit/web/server';
 import { z } from 'zod';
 import { transformer } from '../shared/transformer';
 import type { Context } from './context';
-import { dailyGet, dayFor, dayStats, playMatch, PlayError, postDate, type Who } from './core/fuse';
+import { dailyGet, dayFor, dayStats, playMatch, PlayError, postDate, scoreComment, shareScore, type Day, type Who } from './core/fuse';
 
 const t = initTRPC.context<Context>().create({ transformer });
 
@@ -20,6 +20,17 @@ async function postDay() {
   const day = dayFor(date);
   if (!day) throw new TRPCError({ code: 'NOT_FOUND', message: `no puzzle for ${date}` });
   return day;
+}
+
+async function scoreAction<T>(action: (day: Day, userId: string, postId: `t3_${string}`) => Promise<T>): Promise<T> {
+  const { userId, postId } = context;
+  if (!userId || !postId) throw new TRPCError({ code: 'UNAUTHORIZED' });
+  try {
+    return await action(await postDay(), userId, postId);
+  } catch (e) {
+    if (e instanceof PlayError) throw new TRPCError({ code: 'BAD_REQUEST', message: e.message });
+    throw e;
+  }
 }
 
 export const appRouter = t.router({
@@ -42,11 +53,8 @@ export const appRouter = t.router({
     get: publicProcedure.query(async () => dayStats(await postDay())),
   }),
   comment: t.router({
-    share: publicProcedure.input(z.object({ text: z.string().min(1).max(500) })).mutation(async ({ input }) => {
-      if (!context.userId || !context.postId) throw new TRPCError({ code: 'UNAUTHORIZED' });
-      const c = await reddit.submitComment({ id: context.postId, text: input.text, runAs: 'USER' });
-      return { id: c.id };
-    }),
+    preview: publicProcedure.query(() => scoreAction(scoreComment)),
+    share: publicProcedure.mutation(() => scoreAction(shareScore)),
   }),
 });
 

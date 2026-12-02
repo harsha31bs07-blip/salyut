@@ -6,9 +6,21 @@ let ac: AudioContext | null = null;
 let bus: GainNode | null = null;
 let verb: GainNode | null = null;
 let muted = false;
+let resumeOnVisible = false;
 let voices = 0;
 const MAX_VOICES = 14;
 const fx: Partial<Record<Fx | 'glitter' | 'sparkle', AudioBuffer[]>> = {};
+
+document.addEventListener('visibilitychange', () => {
+  if (!ac) return;
+  if (document.hidden) {
+    resumeOnVisible = ac.state === 'running';
+    void ac.suspend().catch(() => undefined);
+  } else {
+    if (resumeOnVisible && !muted) void ac.resume().catch(() => undefined);
+    resumeOnVisible = false;
+  }
+});
 
 type Fx = 'whistle' | 'fizz' | 'thud';
 
@@ -35,6 +47,7 @@ function loadMuted(): void {
 
 /** Call from a user gesture (first tap). */
 export function unlockAudio(): void {
+  if (document.hidden) return;
   loadMuted();
   try {
     if (!ac) {
@@ -123,7 +136,7 @@ const SCALE = [0, 2, 4, 7, 9];
 const freq = (step: number) => 261.63 * 2 ** ((SCALE[step % 5]! + 12 * Math.floor(step / 5)) / 12);
 
 function claim(dur: number): boolean {
-  if (!ac || !bus || muted || voices >= MAX_VOICES) return false;
+  if (!ac || !bus || muted || document.hidden || voices >= MAX_VOICES) return false;
   voices++;
   setTimeout(() => voices--, dur * 1000 + 30);
   return true;

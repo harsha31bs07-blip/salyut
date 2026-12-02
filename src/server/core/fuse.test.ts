@@ -1,10 +1,11 @@
-import { expect } from 'vitest';
-import { redis } from '@devvit/web/server';
+import { expect, vi } from 'vitest';
+import { context, reddit, redis, runWithContext, type Comment } from '@devvit/web/server';
 import { test } from '../test';
+import { appRouter } from '../trpc';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import { bumpStreak, dailyGet, dayFor, dayStats, playMatch, PlayError, postDate, today, type Day } from './fuse';
+import { bumpStreak, dailyGet, dayFor, dayStats, playMatch, PlayError, postDate, shareScore, today, type Day } from './fuse';
 import { createDailyPost, postTitle } from './post';
 
 const one = dayFor('2026-12-01')!; // sparks 1
@@ -17,6 +18,16 @@ const miss = (d: Day) => {
   return [i];
 };
 const user = (n: number) => ({ userId: `t2_u${n}`, username: `u${n}` });
+const postId = 't3_fuse';
+
+function mockScoreThread(comments: Pick<Comment, 'id' | 'parentId' | 'authorName' | 'body' | 'stickied'>[] = []) {
+  const distinguish = vi.fn<Comment['distinguish']>().mockResolvedValue(undefined);
+  vi.spyOn(reddit, 'getComments').mockReturnValue({ get: async () => comments } as unknown as ReturnType<typeof reddit.getComments>);
+  const submit = vi.spyOn(reddit, 'submitComment').mockImplementation(async ({ runAs }) => (
+    runAs === 'APP' ? { id: 't1_sticky', distinguish } : { id: 't1_score' }
+  ) as unknown as Comment);
+  return { distinguish, submit };
+}
 
 test('daily.get sends the board but never the sweeps', async () => {
   const d = await dailyGet(one, user(1));
@@ -118,10 +129,119 @@ test('post date: mapped posts use their date, others play today', async () => {
 });
 
 test('daily post: one per date, mapped both ways', async () => {
+  const { distinguish, submit } = mockScoreThread();
   const a = await createDailyPost('2026-12-03');
   const b = await createDailyPost('2026-12-03');
   expect(b).toBe(a);
   expect(await redis.get(`postdate:${a}`)).toBe('2026-12-03');
   expect(postTitle('2026-12-03', 3)).toBe('Fuse #3 · Thu 3 Dec');
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ id: a, text: 'Share your Fuse results here 👇', runAs: 'APP' });
+  expect(distinguish).toHaveBeenCalledExactlyOnceWith(true);
   await expect(createDailyPost('2020-01-01')).rejects.toThrow();
+});
+
+test('score share previews the saved result and posts it once as a reply to the sticky', async () => {
+  const { distinguish, submit } = mockScoreThread();
+  const caller = appRouter.createCaller({});
+  await redis.set(`postdate:${postId}`, one.date);
+  await runWithContext({ ...context, postId }, async () => {
+    await caller.match.play({ no: 1, starts: sweep(one) });
+    const text = 'Fuse #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨';
+    expect(await caller.comment.preview()).toBe(text);
+    expect(submit).not.toHaveBeenCalled();
+    expect(await caller.comment.share()).toEqual({ id: 't1_score' });
+    expect(await caller.comment.share()).toEqual({ id: 't1_score' });
+    expect(submit.mock.calls).toEqual([
+      [{ id: postId, text: 'Share your Fuse results here 👇', runAs: 'APP' }],
+      [{ id: 't1_sticky', text, runAs: 'USER' }],
+    ]);
+    expect(distinguish).toHaveBeenCalledExactlyOnceWith(true);
+  });
+});
+
+test('score share rejects missing and unfinished results and requires login', async () => {
+  const { submit } = mockScoreThread();
+  const caller = appRouter.createCaller({});
+  await redis.set(`postdate:${postId}`, one.date);
+  await runWithContext({ ...context, postId }, async () => {
+    await expect(caller.comment.share()).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+    await caller.match.play({ no: 1, starts: miss(one) });
+    await expect(caller.comment.share()).rejects.toMatchObject({ code: 'BAD_REQUEST' });
+  });
+  await runWithContext({ ...context, postId, userId: undefined }, async () => {
+    await expect(caller.comment.share()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+  });
+  expect(submit).not.toHaveBeenCalled();
+});
+
+test('a finished day without a sweep shares the best percentage and all three rows', async () => {
+  const { submit } = mockScoreThread();
+  const who = user(1);
+  const start = miss(one);
+  for (let no = 1; no <= 3; no++) await playMatch(one, who, no, start);
+  await shareScore(one, who.userId, postId);
+  const best = run(one.board, start).count / one.board.pieces.length;
+  const filled = Math.round(best * 6);
+  const row = '🟧'.repeat(filled) + '⬛'.repeat(6 - filled);
+  expect(submit).toHaveBeenLastCalledWith({
+    id: 't1_sticky',
+    text: `Fuse #1 · ${Math.round(best * 100)}% best\n\n${row}  \n${row}  \n${row}`,
+    runAs: 'USER',
+  });
+});
+
+test('concurrent shares create one sticky and one reply per player', async () => {
+  const { distinguish, submit } = mockScoreThread();
+  const players = [user(1), user(2)];
+  await Promise.all(players.map((who) => playMatch(one, who, 1, sweep(one))));
+  const shares = await Promise.all([...players, players[0]!].map((who) => shareScore(one, who.userId, postId)));
+  expect(shares).toEqual(Array(3).fill({ id: 't1_score' }));
+  expect(submit.mock.calls.filter(([options]) => options.runAs === 'APP')).toHaveLength(1);
+  expect(submit.mock.calls.filter(([options]) => options.runAs === 'USER')).toHaveLength(2);
+  expect(distinguish).toHaveBeenCalledExactlyOnceWith(true);
+});
+
+test('share reuses the existing app sticky on a Redis cache miss', async () => {
+  const { distinguish, submit } = mockScoreThread([{
+    id: 't1_existing',
+    parentId: postId,
+    authorName: context.appName,
+    body: 'Share your Fuse results here 👇',
+    stickied: true,
+  }]);
+  const who = user(1);
+  await playMatch(one, who, 1, sweep(one));
+  await shareScore(one, who.userId, postId);
+  expect(submit).toHaveBeenCalledExactlyOnceWith({
+    id: 't1_existing',
+    text: 'Fuse #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨',
+    runAs: 'USER',
+  });
+  expect(distinguish).not.toHaveBeenCalled();
+});
+
+test('player and per-day stat keys expire within 30 days after writes', async () => {
+  mockScoreThread();
+  const who = user(1);
+  const { date } = one;
+  await dailyGet(one, who);
+  await playMatch(one, { userId: undefined, username: null }, 1, sweep(one));
+  await playMatch(one, who, 1, sweep(one));
+  await shareScore(one, who.userId, postId);
+  const keys = [
+    `m:${date}:${who.userId}`, `done:${date}`, `first:${date}`, `streak:${who.userId}`,
+    `share:${date}:${who.userId}`, `sticky:${postId}`, `plays:${date}`, `anon:${date}`, `hist:${date}`, `taps:${date}`,
+  ];
+  for (const key of keys) {
+    const expiresAt = await redis.expireTime(key);
+    const now = Math.round(Date.now() / 1000); // The Devvit test store rounds EXPIRETIME to whole seconds.
+    expect(expiresAt, key).toBeGreaterThan(now);
+    expect(expiresAt, key).toBeLessThanOrEqual(now + 30 * 24 * 60 * 60);
+  }
+
+  const streak = `streak:${who.userId}`;
+  await redis.expire(streak, 10);
+  const oldExpiry = await redis.expireTime(streak);
+  await playMatch({ ...one, date: addDays(date, 1) }, who, 1, miss(one));
+  expect(await redis.expireTime(streak)).toBeGreaterThan(oldExpiry);
 });

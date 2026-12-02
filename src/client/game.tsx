@@ -5,7 +5,6 @@ import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
 import { FuseGame } from './fuse/FuseGame';
 import { Stats } from './fuse/Stats';
-import { summary, toResult, type FuseResult } from './fuse/result';
 import type { MatchResult } from './fuse/stage';
 import { GAME_NAME, type DailyGet, type DayStats, type MatchPlay } from '../shared/api';
 
@@ -17,8 +16,8 @@ export const App = () => {
   const [error, setError] = useState('');
   const [last, setLast] = useState<MatchPlay | null>(null);
   const [stats, setStats] = useState<DayStats | null>(null);
-  const [result, setResult] = useState<FuseResult | null>(null);
-  const [shared, setShared] = useState<'' | 'posting' | 'posted' | 'failed'>('');
+  const [preview, setPreview] = useState<string | null>(null);
+  const [shared, setShared] = useState<'' | 'loading' | 'posting' | 'posted' | 'failed'>('');
 
   useEffect(() => {
     trpc.daily.get
@@ -49,9 +48,7 @@ export const App = () => {
   const title = `${GAME_NAME} #${day.number}`;
   const streak = last?.streak ?? day.streak;
   const sweptOn = last?.sweptOn ?? day.sweptOn;
-  const final = result ?? summary(day.matches.map((m) => toResult(m, day.board.pieces.length)));
-  const share = (r: FuseResult) =>
-    `${title} · ${r.swept ? `swept on match ${r.swept}` : `${Math.round(r.best * 100)}% best`}\n\n${r.rows.split('\n').join('  \n')}`;
+  const commentLabel = day.username ? `Comment my score as u/${day.username}` : 'Comment my score';
 
   return (
     <FuseGame
@@ -60,7 +57,6 @@ export const App = () => {
       subtitle={`${fmtDate(day.date)} · ${day.board.sparks === 2 ? 'two sparks' : 'one spark'}`}
       played={day.matches}
       onMatch={onMatch}
-      onDone={setResult}
       heat={stats?.taps ?? null}
     >
       {last?.firstSweeper && <p className="fuse-first">First sweep of the day. That was you.</p>}
@@ -70,19 +66,52 @@ export const App = () => {
         </p>
       )}
       {stats && <Stats stats={stats} mine={sweptOn} />}
-      {day.username && final && (
-        <button
-          disabled={shared === 'posting' || shared === 'posted'}
-          onClick={() => {
-            setShared('posting');
-            trpc.comment.share
-              .mutate({ text: share(final) })
-              .then(() => setShared('posted'))
-              .catch(() => setShared('failed'));
-          }}
-        >
-          {shared === 'posted' ? 'Posted to comments ✓' : shared === 'failed' ? 'Try posting again' : 'Post result as a comment'}
-        </button>
+      {day.signedIn && sweptOn != null && (
+        <>
+          {preview ? (
+            <section aria-label="Comment preview">
+              <pre>{preview}</pre>
+              <button
+                disabled={shared === 'posting'}
+                onClick={() => {
+                  setShared('posting');
+                  trpc.comment.share
+                    .mutate()
+                    .then(() => {
+                      setPreview(null);
+                      setShared('posted');
+                    })
+                    .catch(() => setShared('failed'));
+                }}
+              >
+                {shared === 'posting' ? 'Posting…' : 'Post comment'}
+              </button>
+              <button className="alt" disabled={shared === 'posting'} onClick={() => {
+                setPreview(null);
+                setShared('');
+              }}>
+                Cancel
+              </button>
+            </section>
+          ) : (
+            <button
+              disabled={shared === 'loading' || shared === 'posted'}
+              onClick={() => {
+                setShared('loading');
+                trpc.comment.preview
+                  .query()
+                  .then((text) => {
+                    setPreview(text);
+                    setShared('');
+                  })
+                  .catch(() => setShared('failed'));
+              }}
+            >
+              {shared === 'posted' ? 'Commented ✓' : commentLabel}
+            </button>
+          )}
+          {shared === 'failed' && <p role="status">Couldn't {preview ? 'post your comment' : 'load your score'}. Try again.</p>}
+        </>
       )}
     </FuseGame>
   );
