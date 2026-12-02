@@ -128,11 +128,29 @@ test('post date: mapped posts use their date, others play today', async () => {
   expect(today(new Date('2026-12-09T01:00:00Z'))).toBe('2026-12-09');
 });
 
+test('match.play rejects a stale puzzle date without recording the match', async () => {
+  const caller = appRouter.createCaller({});
+  await redis.set(`postdate:${postId}`, one.date);
+  await runWithContext({ ...context, postId }, async () => {
+    const starts = sweep(one);
+    await expect(caller.match.play({ no: 1, starts, date: '2026-12-02' })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      message: 'puzzle changed',
+    });
+    expect(await redis.hGetAll(`m:${one.date}:${context.userId}`)).toEqual({});
+    expect(await dayStats(one)).toMatchObject({ players: 0, anon: 0, hist: [0, 0, 0, 0], firstSweeper: null });
+    await expect(caller.match.play({ no: 1, starts, date: one.date })).resolves.toMatchObject({ sweptOn: 1 });
+  });
+});
+
 test('daily post: one per date, mapped both ways', async () => {
   const { distinguish, submit } = mockScoreThread();
-  const a = await createDailyPost('2026-12-03');
-  const b = await createDailyPost('2026-12-03');
+  const submitPost = vi.spyOn(reddit, 'submitCustomPost');
+  const [a, b] = await Promise.all([createDailyPost('2026-12-03'), createDailyPost('2026-12-03')]);
+  expect(submitPost).toHaveBeenCalledTimes(1);
+  expect(a).toMatch(/^t3_/);
   expect(b).toBe(a);
+  expect(await redis.get('daypost:2026-12-03')).toBe(a);
   expect(await redis.get(`postdate:${a}`)).toBe('2026-12-03');
   expect(postTitle('2026-12-03', 3)).toBe('Fuse #3 · Thu 3 Dec');
   expect(submit).toHaveBeenCalledExactlyOnceWith({ id: a, text: 'Share your Fuse results here 👇', runAs: 'APP' });

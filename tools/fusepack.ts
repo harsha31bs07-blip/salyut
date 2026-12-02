@@ -7,14 +7,17 @@ import { dirname } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   bandForDate,
+  boardKey,
   checkBoard,
   edges,
   generateFuse,
   meets,
+  run,
   seedFor,
   solve,
   type Board,
 } from '../src/shared/fuse/index';
+import { hashSeed, rng } from '../src/shared/engine/generate';
 
 export interface FuseDay {
   date: string;
@@ -56,7 +59,24 @@ for (let d = a.from!; d <= a.to!; d = addDays(d, 1)) {
     console.error(`${d} ${band.name}: no board`);
     process.exit(1);
   }
-  days.push({ date: d, band: band.name, board: g.board, sweeps: g.sweeps, best: g.best, median: g.median, waves: g.waves });
+  const { board } = g;
+  const random = rng(hashSeed('shuffle:' + d));
+  const { pieces } = board;
+  for (;;) {
+    for (let i = pieces.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [pieces[i], pieces[j]] = [pieces[j]!, pieces[i]!];
+    }
+    const e = edges(board);
+    const sol = solve(board, e);
+    // The original starting slots must give no sweep. The first sweep can also change the wave count.
+    if (sol.sweeps.some((starts) => starts.every((i) => i < board.sparks)) || !meets(board, band, sol, e)) continue;
+    const single = [...sol.single].sort((x, y) => x - y);
+    const median = (single[single.length >> 1]! + single[(single.length - 1) >> 1]!) / 2;
+    const waves = run(board, sol.sweeps[0]!, e).waves.length;
+    days.push({ date: d, band: band.name, board, sweeps: sol.sweeps, best: sol.best, median, waves });
+    break;
+  }
   made++;
   if (d.endsWith('-01')) console.log(`  ${d}  ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 }
@@ -71,7 +91,7 @@ for (const d of days) {
   const sol = solve(d.board, e);
   if (JSON.stringify(sol.sweeps) !== JSON.stringify(d.sweeps)) problems.push(`${d.date}: sweeps differ`);
   if (!meets(d.board, bandForDate(d.date), sol, e)) problems.push(`${d.date}: band ${d.band} not met`);
-  const key = JSON.stringify(d.board.pieces);
+  const key = boardKey(d.board);
   if (keys.has(key)) problems.push(`${d.date}: repeated board`);
   keys.add(key);
 }

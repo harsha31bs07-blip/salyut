@@ -39,10 +39,14 @@ export const appRouter = t.router({
   }),
   match: t.router({
     play: publicProcedure
-      .input(z.object({ no: z.number().int().min(1).max(3), starts: z.array(z.number().int()).min(1).max(2) }))
+      .input(z.object({ no: z.number().int().min(1).max(3), starts: z.array(z.number().int()).min(1).max(2), date: z.string().optional() }))
       .mutation(async ({ input }) => {
         try {
-          return await playMatch(await postDay(), await who(), input.no, input.starts);
+          const day = await postDay();
+          if (input.date !== undefined && input.date !== day.date) {
+            throw new TRPCError({ code: 'CONFLICT', message: 'puzzle changed' });
+          }
+          return await playMatch(day, await who(), input.no, input.starts);
         } catch (e) {
           if (e instanceof PlayError) throw new TRPCError({ code: 'BAD_REQUEST', message: e.message });
           throw e;

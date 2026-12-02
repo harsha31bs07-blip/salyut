@@ -16,7 +16,7 @@ export interface FuseGameProps {
   /** Matches already on record (reopened post). */
   played?: PlayedMatch[];
   /** Each scored match, as soon as it is known (1-based). */
-  onMatch?(no: number, r: MatchResult): void;
+  onMatch?(no: number, r: Pick<MatchResult, 'starts'>, onSaveFailed: () => void): Promise<boolean>;
   onDone?(r: FuseResult, matches: MatchResult[]): void;
   /** First-tap counts per piece; when given, the result offers a heatmap toggle. */
   heat?: number[] | null;
@@ -30,6 +30,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
   const stage = useRef<Stage | null>(null);
   const [matches, setMatches] = useState<MatchResult[]>(() => (played ?? []).map((m) => toResult(m, board.pieces.length)));
   const [practice, setPractice] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [armed, setArmed] = useState(0);
   const [msg, setMsg] = useState('');
   const [muted, setMute] = useState(isMuted());
@@ -38,35 +39,50 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
   const [prefs, setPrefs] = useState<Prefs>(getPrefs);
   const [opts, setOpts] = useState(false);
   const state = useRef({ matches, practice });
-  useEffect(() => {
-    state.current = { matches, practice };
-  }, [matches, practice]);
+  const pending = useRef<Promise<boolean> | null>(null);
+
+  const onFire = useCallback((starts: number[]) => {
+    const s = stage.current;
+    if (!s || state.current.practice || pending.current) return;
+    // Keep one scored match in flight until both the cascade and the save finish.
+    s.locked = true;
+    pending.current = onMatch?.(state.current.matches.length + 1, { starts }, () => {
+      if (stage.current === s) setSaveFailed(true);
+    }) ?? Promise.resolve(true);
+  }, [onMatch]);
 
   const onResult = useCallback(
     (r: MatchResult) => {
-      const { practice: pr, matches: ms } = state.current;
-      const all = pr ? ms : [...ms, r];
-      if (pr) {
+      if (state.current.practice) {
         setMsg(r.swept ? 'Swept. Nice find.' : `${r.n - r.count} still standing. Try another piece.`);
         return;
       }
-      setMatches(all);
-      onMatch?.(all.length, r);
-      const res = summary(all);
-      if (res) {
-        setDone(res);
-        onDone?.(res, all);
-      } else setMsg(`${r.n - r.count} still standing · ${MATCHES - all.length === 1 ? 'last match' : `${MATCHES - all.length} matches to go`}`);
+      const s = stage.current;
+      void pending.current?.then((saved) => {
+        if (!saved || !s || stage.current !== s) return;
+        pending.current = null;
+        const all = [...state.current.matches, r];
+        state.current.matches = all;
+        setMatches(all);
+        const res = summary(all);
+        s.locked = res !== null;
+        if (res) {
+          setDone(res);
+          onDone?.(res, all);
+        } else setMsg(`${r.n - r.count} still standing · ${MATCHES - all.length === 1 ? 'last match' : `${MATCHES - all.length} matches to go`}`);
+      });
     },
-    [onDone, onMatch],
+    [onDone],
   );
 
   useEffect(() => {
     const s = new Stage(canvas.current!, board, {
       onArmed: (a) => setArmed(a.length),
+      onFire,
       onResult,
       onReady: () => undefined,
     });
+    s.locked = !state.current.practice && summary(state.current.matches) !== null;
     stage.current = s;
     const fit = () => s.resize(Math.min(box.current!.clientWidth - 32, 398));
     fit();
@@ -75,8 +91,10 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
     return () => {
       ro.disconnect();
       s.destroy();
+      stage.current = null;
+      pending.current = null;
     };
-  }, [board, onResult]);
+  }, [board, onFire, onResult]);
 
   useEffect(() => {
     if (!stage.current) return;
@@ -151,7 +169,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
         </div>
       )}
       <canvas ref={canvas} className="fuse-canvas" />
-      {!done && <p className="fuse-msg">{msg || hint}</p>}
+      {saveFailed ? <p className="fuse-msg" role="status">Couldn't save this match. Reload to continue.</p> : !done && <p className="fuse-msg">{msg || hint}</p>}
       {(done || practice) && (
         <section className="fuse-result">
           {done && (
@@ -177,10 +195,15 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
             <button
               className="alt"
               onClick={() => {
+                state.current.practice = true;
                 setPractice(true);
                 setDone(null);
                 setMsg("Practice round. It doesn't count, so try anything.");
-                stage.current?.reset();
+                const s = stage.current;
+                if (s) {
+                  s.reset();
+                  s.locked = false;
+                }
               }}
             >
               Practice: find the sweep

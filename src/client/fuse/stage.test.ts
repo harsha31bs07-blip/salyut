@@ -1,0 +1,107 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEMO_BOARD, DEMO_SCRIPT } from './demo';
+import { Stage } from './stage';
+
+const onFire = vi.fn();
+const onResult = vi.fn();
+const resetTransform = vi.fn();
+const scheme = { matches: false };
+let canvas: HTMLCanvasElement;
+let stage: Stage;
+let frame: FrameRequestCallback;
+let time: number;
+
+const step = (frames = 1) => {
+  for (let i = 0; i < frames; i++) frame((time += 48));
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('matchMedia', () => scheme);
+  vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => {
+    frame = next;
+    return 1;
+  });
+  const noop = () => undefined;
+  const gradient = () => ({ addColorStop: noop });
+  const context = new Proxy({ resetTransform, createRadialGradient: gradient, createLinearGradient: gradient }, {
+    get: (target, key) => Reflect.get(target, key) ?? noop,
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  time = 0;
+  canvas = document.createElement('canvas');
+  stage = new Stage(canvas, DEMO_BOARD, { onArmed: noop, onFire, onResult, onReady: noop });
+  stage.resize(DEMO_BOARD.w * 20);
+});
+
+afterEach(() => {
+  stage.destroy();
+  scheme.matches = false;
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('Stage', () => {
+  it('ignores a locked tap and fires an unlocked tap before the result', () => {
+    const [idx] = DEMO_SCRIPT[0]!;
+    const piece = DEMO_BOARD.pieces[idx!]!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, DEMO_BOARD.w * 20, DEMO_BOARD.h * 20));
+    const tap = () => {
+      canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: piece.x * 20 + 10, clientY: piece.y * 20 + 10 }));
+      canvas.dispatchEvent(new MouseEvent('pointerup'));
+    };
+
+    stage.locked = true;
+    tap();
+    expect(stage.busy).toBe(false);
+    expect(onFire).not.toHaveBeenCalled();
+
+    stage.locked = false;
+    tap();
+    expect(stage.busy).toBe(true);
+    expect(onFire).toHaveBeenCalledExactlyOnceWith([idx]);
+    expect(onResult).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1300])('clears the rewind when reset %i ms after the miss', (delay) => {
+    stage.play(DEMO_SCRIPT[0]!);
+    step(50);
+    expect(onFire).not.toHaveBeenCalled();
+    expect(onResult).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(delay);
+    expect(stage.busy).toBe(true);
+
+    stage.reset();
+    expect(stage.busy).toBe(false);
+    vi.advanceTimersByTime(1300);
+    expect(stage.busy).toBe(false);
+  });
+
+  it('redraws an idle reduced-motion board only on changes', () => {
+    stage.reduced = true;
+    step(5);
+    expect(resetTransform).toHaveBeenCalledTimes(1);
+    stage.resize(DEMO_BOARD.w * 24);
+    step(5);
+    expect(resetTransform).toHaveBeenCalledTimes(2);
+    stage.showHeat([1]);
+    step(5);
+    expect(resetTransform).toHaveBeenCalledTimes(3);
+    stage.showHeat(null);
+    step(5);
+    expect(resetTransform).toHaveBeenCalledTimes(4);
+    stage.reset();
+    step(5);
+    expect(resetTransform).toHaveBeenCalledTimes(5);
+    scheme.matches = true;
+    step(5);
+    expect(resetTransform).toHaveBeenCalledTimes(6);
+    stage.reduced = false;
+    step();
+    stage.reduced = true;
+    step(5);
+    expect(resetTransform).toHaveBeenCalledTimes(8);
+  });
+});

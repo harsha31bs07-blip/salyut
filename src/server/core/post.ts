@@ -14,26 +14,34 @@ export const postTitle = (date: string, number: number): string => {
 export async function createDailyPost(date: string): Promise<string> {
   const day = dayFor(date);
   if (!day) throw new Error(`no puzzle for ${date}`);
-  const existing = await redis.get(`daypost:${date}`);
-  if (existing) return existing;
-  // Claim the date first so a parallel call (cron + menu) cannot make a second post.
-  const claim = `pending:${Date.now()}`;
-  await redis.set(`daypost:${date}`, claim, { nx: true });
-  const owner = await redis.get(`daypost:${date}`);
-  if (owner !== claim) return owner!;
-  let postId: `t3_${string}`;
-  try {
-    const post = await reddit.submitCustomPost({
-      subredditName: context.subredditName!,
-      title: postTitle(date, day.number),
-      entry: 'default',
-    });
-    await Promise.all([redis.set(`daypost:${date}`, post.id), redis.set(`postdate:${post.id}`, date)]);
-    postId = post.id;
-  } catch (e) {
-    await redis.del(`daypost:${date}`);
-    throw e;
+  const key = `daypost:${date}`;
+  const claim = `pending:${crypto.randomUUID()}`;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    let value = await redis.get(key);
+    if (!value) {
+      await redis.set(key, claim, { nx: true });
+      value = await redis.get(key);
+    }
+    if (value?.startsWith('t3_')) return value;
+    if (value === claim) {
+      let postId: `t3_${string}`;
+      try {
+        const post = await reddit.submitCustomPost({
+          subredditName: context.subredditName!,
+          title: postTitle(date, day.number),
+          entry: 'default',
+        });
+        postId = post.id;
+        await redis.set(`postdate:${postId}`, date);
+        await redis.set(key, postId);
+      } catch (e) {
+        await redis.del(key);
+        throw e;
+      }
+      await scoreSticky(postId).catch((e: unknown) => console.error('Fuse score thread not created', e));
+      return postId;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  await scoreSticky(postId).catch((e: unknown) => console.error('Fuse score thread not created', e));
-  return postId;
+  throw new Error('daily post is still being posted');
 }

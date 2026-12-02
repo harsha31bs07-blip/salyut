@@ -85,6 +85,7 @@ interface Rocket {
 
 export interface StageHooks {
   onArmed(armed: number[]): void;
+  onFire?(starts: number[]): void;
   onResult(r: MatchResult): void;
   /** Called when the stage is ready for the next match (after a fizzle reset). */
   onReady(): void;
@@ -97,6 +98,8 @@ export class Stage {
   private deviceDpr = 0;
   private theme: Theme = LIGHT;
   private scheme = matchMedia('(prefers-color-scheme: dark)');
+  private schemeDark = this.scheme.matches;
+  private redraw = true;
   private grain: HTMLCanvasElement;
   private sky = document.createElement('canvas');
   private dots = document.createElement('canvas');
@@ -128,6 +131,7 @@ export class Stage {
   private rockets: Rocket[] = [];
   private stampAt = -1;
   private rewind: { t0: number; waves: number[][]; end: number } | null = null;
+  private rewindTimer = 0;
   private back: Float64Array;
   private goneAt: Float64Array;
   private scorchAlpha = 1;
@@ -140,6 +144,7 @@ export class Stage {
   private raf = 0;
   private press: { idx: number; timer: number; long: boolean } | null = null;
   private dead = false;
+  locked = false;
   reduced = false;
   /** Reduce flashing: no board flash, faint salute flashes. */
   noFlash = false;
@@ -179,6 +184,7 @@ export class Stage {
   destroy(): void {
     this.dead = true;
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.rewindTimer);
     this.canvas.removeEventListener('pointerdown', this.down);
     this.canvas.removeEventListener('pointerup', this.up);
     this.canvas.removeEventListener('pointercancel', this.cancel);
@@ -213,6 +219,7 @@ export class Stage {
     this.sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.cacheBackground(w, h);
     this.cachePieces();
+    this.redraw = true;
   }
 
   get busy(): boolean {
@@ -222,6 +229,9 @@ export class Stage {
 
   /** Fresh board for a new match (also used for practice). */
   reset(): void {
+    clearTimeout(this.rewindTimer);
+    this.finaleUntil = 0;
+    this.redraw = true;
     this.heat = null;
     this.gone.fill(0);
     this.hit.fill(0);
@@ -265,7 +275,7 @@ export class Stage {
   }
 
   private down = (ev: PointerEvent): void => {
-    if (this.busy) return;
+    if (this.locked || this.busy) return;
     const idx = this.cellAt(ev);
     if (idx < 0) return;
     ev.preventDefault();
@@ -298,7 +308,8 @@ export class Stage {
   };
 
   private tap(idx: number): void {
-    if (this.busy) return;
+    if (this.locked || this.busy) return;
+    this.redraw = true;
     this.preview = -1;
     if (this.board.sparks === 1) return this.fire([idx]);
     const k = this.armed.indexOf(idx);
@@ -313,6 +324,7 @@ export class Stage {
   /** Overlay where everyone's first tap landed (counts per piece), or clear it with null. */
   showHeat(counts: number[] | null): void {
     if (!counts?.some((n) => n > 0)) {
+      if (this.heat) this.redraw = true;
       this.heat = null;
       return;
     }
@@ -323,12 +335,13 @@ export class Stage {
 
   /** Light pieces without a tap (the splash demo). Ignored while a match runs. */
   play(starts: number[]): void {
-    if (!this.busy) this.fire(starts);
+    if (!this.busy) this.fire(starts, false);
   }
 
   // ---- a match ----
 
-  private fire(starts: number[]): void {
+  private fire(starts: number[], fromTap = true): void {
+    if (fromTap) this.hooks.onFire?.(starts);
     this.heat = null;
     this.gone.fill(0);
     this.hit.fill(0);
@@ -412,14 +425,14 @@ export class Stage {
     for (const i of this.duds) this.steam(i, true);
     playFizzle();
     hapticFizzle();
-    this.hooks.onResult(result);
     this.finaleUntil = this.st + 1e9; // stay busy until the rewind ends
-    setTimeout(() => {
+    this.rewindTimer = window.setTimeout(() => {
       if (this.dead) return;
       this.duds = [];
       this.rewind = { t0: this.st, waves: a.waves, end: this.st + a.waves.length * REW_MS + 260 };
       playRewind();
     }, 1300);
+    this.hooks.onResult(result);
   }
 
   /** Strength for the next big flash: full while under 3 per second (WCAG 2.3.1), faint otherwise. */
@@ -497,7 +510,6 @@ export class Stage {
     });
     this.scorchAlpha = Math.max(0, 1 - (now - r.t0) / (r.end - r.t0));
     if (now >= r.end) {
-      this.finaleUntil = 0;
       this.reset();
       this.hooks.onReady();
     }
@@ -609,6 +621,10 @@ export class Stage {
 
   private frame = (real: number): void => {
     if (this.dead) return;
+    if (this.schemeDark !== this.scheme.matches) {
+      this.schemeDark = this.scheme.matches;
+      this.redraw = true;
+    }
     if ((window.devicePixelRatio || 1) !== this.deviceDpr || (this.scheme.matches ? DARK : LIGHT) !== this.theme) {
       this.resize(this.cell * this.board.w);
     }
@@ -657,7 +673,12 @@ export class Stage {
     if (this.shake < 0.01) this.shake = 0;
     this.boardFlash *= Math.pow(0.955, rdt / 16);
     if (this.boardFlash < 0.01) this.boardFlash = 0;
-    this.draw(now);
+    const moving = this.reduced && !!(a || this.rewind || this.particles.length || this.shells.length || this.preview >= 0 ||
+      this.armed.length || this.boardFlash || this.zoom > 1.001 || this.rockets.some((r) => !r.done) ||
+      (this.stampAt > 0 && now < this.stampAt + 80) || (this.combo.n && now < this.combo.t + 1400) ||
+      this.back.some((t) => now - t < 320));
+    if (!this.reduced || moving || this.redraw) this.draw(now);
+    this.redraw = !this.reduced || moving;
     this.raf = requestAnimationFrame(this.frame);
   };
   private last = 0;
@@ -1190,7 +1211,7 @@ export class Stage {
     ctx.lineWidth = c * 0.012;
     ctx.beginPath();
     for (let k = 0; k < 4; k++) {
-      const a = (k * Math.PI) / 4 + now / 400;
+      const a = (k * Math.PI) / 4 + (this.reduced ? 0 : now / 400);
       ctx.moveTo(fx - Math.cos(a) * sr, fy - Math.sin(a) * sr);
       ctx.lineTo(fx + Math.cos(a) * sr, fy + Math.sin(a) * sr);
     }

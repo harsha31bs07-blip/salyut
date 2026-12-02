@@ -1,18 +1,23 @@
 import './index.css';
 
+import { TRPCClientError } from '@trpc/client';
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
 import { FuseGame } from './fuse/FuseGame';
 import { Stats } from './fuse/Stats';
-import type { MatchResult } from './fuse/stage';
 import { GAME_NAME, type DailyGet, type DayStats, type MatchPlay } from '../shared/api';
 
 const fmtDate = (date: string) =>
   new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
+const needsDailyRefresh = (error: unknown) =>
+  error instanceof TRPCClientError &&
+  (error.data?.code === 'BAD_REQUEST' || (error.data?.code === 'CONFLICT' && error.message === 'puzzle changed'));
+
 export const App = () => {
   const [day, setDay] = useState<DailyGet | null>(null);
+  const [dayRevision, setDayRevision] = useState(0);
   const [error, setError] = useState('');
   const [last, setLast] = useState<MatchPlay | null>(null);
   const [stats, setStats] = useState<DayStats | null>(null);
@@ -32,15 +37,39 @@ export const App = () => {
       });
   }, []);
 
-  const onMatch = useCallback((no: number, r: MatchResult) => {
-    trpc.match.play
-      .mutate({ no, starts: r.starts })
-      .then((p) => {
-        setLast(p);
-        if (p.sweptOn != null) void trpc.stats.get.query().then(setStats);
-      })
-      .catch((e: unknown) => console.error('match not recorded', e));
-  }, []);
+  const date = day?.date;
+  const onMatch = useCallback(async (no: number, { starts }: { starts: number[] }, onSaveFailed: () => void) => {
+    const restoreDay = (recorded: DailyGet) => {
+      setDay(recorded);
+      setDayRevision((revision) => revision + 1);
+      setLast(null);
+      setStats(null);
+      if (recorded.sweptOn != null) void trpc.stats.get.query().then(setStats).catch(console.error);
+      return false;
+    };
+
+    for (const delay of [0, 500, 1500]) {
+      if (delay) await new Promise<void>((resolve) => window.setTimeout(resolve, delay));
+      try {
+        const saved = await trpc.match.play.mutate({ no, starts, date });
+        setLast(saved);
+        if (saved.sweptOn != null) void trpc.stats.get.query().then(setStats).catch(console.error);
+        return true;
+      } catch (e: unknown) {
+        if (needsDailyRefresh(e)) {
+          try {
+            return restoreDay(await trpc.daily.get.query());
+          } catch (refreshError) {
+            console.error('day not reloaded', refreshError);
+            break;
+          }
+        }
+        if (delay === 1500) console.error('match not recorded', e);
+      }
+    }
+    onSaveFailed();
+    return false;
+  }, [date]);
 
   if (error) return <p className="fuse-msg">Couldn't load today's board. Close and reopen the post to try again.</p>;
   if (!day) return <p className="fuse-msg">Loading…</p>;
@@ -52,6 +81,7 @@ export const App = () => {
 
   return (
     <FuseGame
+      key={`${day.date}:${day.matches.length}:${dayRevision}`}
       board={day.board}
       title={title}
       subtitle={`${fmtDate(day.date)} · ${day.board.sparks === 2 ? 'two sparks' : 'one spark'}`}
