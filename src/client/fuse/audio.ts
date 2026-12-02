@@ -67,7 +67,10 @@ export function unlockAudio(): void {
       const ir = ac.createBuffer(2, len, ac.sampleRate);
       for (let ch = 0; ch < 2; ch++) {
         const d = ir.getChannelData(ch);
-        for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3;
+        for (let i = 0; i < len; i++) {
+          const e = 1 - i / len;
+          d[i] = (Math.random() * 2 - 1) * e * e * e;
+        }
       }
       const conv = ac.createConvolver();
       conv.buffer = ir;
@@ -75,29 +78,37 @@ export function unlockAudio(): void {
       verb.gain.value = 0.22;
       verb.connect(conv).connect(comp);
       void loadFx();
-      try {
-        fx.glitter = [0, 1, 2].map((v) => {
-          const [l, r] = glitter(ac!.sampleRate, v);
-          const b = ac!.createBuffer(2, l.length, ac!.sampleRate);
-          b.getChannelData(0).set(l);
-          b.getChannelData(1).set(r);
-          return b;
-        });
-        fx.sparkle = [3, 4, 5].map((v) => {
-          const [l, r] = glitter(ac!.sampleRate, v, 0.55, 14);
-          const b = ac!.createBuffer(2, l.length, ac!.sampleRate);
-          b.getChannelData(0).set(l);
-          b.getChannelData(1).set(r);
-          return b;
-        });
-      } catch {
-        /* no glitter */
-      }
     }
     void ac.resume();
+    queueGlitter();
   } catch {
     ac = null;
   }
+}
+
+let glitterPending = false;
+function queueGlitter(): void {
+  if (!ac || muted || glitterPending || fx.glitter?.length === 3) return;
+  glitterPending = true;
+  setTimeout(() => {
+    glitterPending = false;
+    const a = ac;
+    if (!a || muted) return;
+    try {
+      // Fill sparkle first so the early waves can use it.
+      const sparkle = (fx.sparkle?.length ?? 0) < 3;
+      const key = sparkle ? 'sparkle' : 'glitter';
+      const seed = (fx[key]?.length ?? 0) + (sparkle ? 3 : 0);
+      const [l, r] = sparkle ? glitter(a.sampleRate, seed, 0.55, 14) : glitter(a.sampleRate, seed);
+      const b = a.createBuffer(2, l.length, a.sampleRate);
+      b.getChannelData(0).set(l);
+      b.getChannelData(1).set(r);
+      (fx[key] ??= []).push(b);
+    } catch {
+      return;
+    }
+    queueGlitter();
+  }, 0);
 }
 
 async function loadFx(): Promise<void> {
@@ -121,6 +132,7 @@ async function loadFx(): Promise<void> {
 
 export const setMuted = (m: boolean): void => {
   muted = m;
+  queueGlitter();
   try {
     localStorage.setItem('fuse.muted', m ? '1' : '0');
   } catch {
@@ -170,7 +182,7 @@ function tone(f: number, at: number, dur: number, gain: number, type: Oscillator
 
 function layer(k: Fx | 'glitter' | 'sparkle', gain: number, rate = 1, at = 0, wet = 0.35): void {
   const bufs = fx[k];
-  if (!bufs) return;
+  if (!bufs?.length) return;
   const b = bufs[Math.floor(Math.random() * bufs.length)]!;
   if (!claim(at + b.duration / rate)) return;
   const s = ac!.createBufferSource();
@@ -259,12 +271,29 @@ export function glitter(rate: number, seed = 0, dur = 1.6, n = 46): [Float32Arra
     const pan = rnd();
     const s0 = Math.floor(t0 * rate);
     const s1 = Math.min(len, s0 + Math.floor(tau * 6 * rate));
+    // sin(n*w) and exp(-t/tau) by recurrence: same signal as Math.sin/Math.exp per sample, several times cheaper
+    const w = (2 * Math.PI * f) / rate;
+    const k1 = 2 * Math.cos(w);
+    const k2 = 2 * Math.cos(2 * w);
+    let a1 = 0;
+    let b1 = -Math.sin(w);
+    let a2 = 0;
+    let b2 = -Math.sin(2 * w);
+    let env = amp;
+    const decay = Math.exp(-1 / (tau * rate));
+    const attack = rate * 0.003;
     for (let i = s0; i < s1; i++) {
-      const t = (i - s0) / rate;
-      const env = Math.min(1, t / 0.003) * Math.exp(-t / tau);
-      const v = amp * env * (Math.sin(2 * Math.PI * f * t) + 0.25 * Math.sin(4 * Math.PI * f * t));
+      const n = i - s0;
+      const v = (n < attack ? env * (n / attack) : env) * (a1 + 0.25 * a2);
       L[i] = L[i]! + v * (1 - pan);
       R[i] = R[i]! + v * pan;
+      const n1 = k1 * a1 - b1;
+      b1 = a1;
+      a1 = n1;
+      const n2 = k2 * a2 - b2;
+      b2 = a2;
+      a2 = n2;
+      env *= decay;
     }
   }
   const fade = Math.floor(rate * 0.05);
