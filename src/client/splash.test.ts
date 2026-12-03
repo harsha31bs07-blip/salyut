@@ -5,11 +5,14 @@ import { DEMO_BOARD, DEMO_SCRIPT } from './fuse/demo';
 let requestExpandedModeMock: ReturnType<typeof vi.fn>;
 const plays: number[][] = [];
 
+
 vi.mock('@devvit/web/client', () => {
   requestExpandedModeMock = vi.fn();
   return { context: { username: 'test-user' }, requestExpandedMode: requestExpandedModeMock };
 });
-vi.mock('./trpc', () => ({ trpc: { stats: { get: { query: () => new Promise(() => undefined) } } } }));
+vi.mock('./trpc', () => ({
+  trpc: { stats: { get: { query: () => new Promise(() => undefined) }, mine: { query: () => Promise.resolve(null) } } },
+}));
 vi.mock('./fuse/stage', () => ({
   Stage: class {
     reduced = false;

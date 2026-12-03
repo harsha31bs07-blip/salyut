@@ -3,7 +3,7 @@ import { context, reddit, redis, type Comment } from '@devvit/web/server';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import type { DailyGet, DayStats, MatchPlay, PlayedMatch, Streak } from '../../shared/api';
+import type { DailyGet, DayStats, MatchPlay, MyDay, PlayedMatch, Streak } from '../../shared/api';
 import { GAME_NAME, MATCHES } from '../../shared/api';
 import { summary, toResult } from '../../shared/fuse/result';
 
@@ -75,6 +75,15 @@ export async function dailyGet(day: Day, who: Who): Promise<DailyGet> {
     getStreak(who.userId),
   ]);
   return { ...base, matches, sweptOn: done == null ? null : Number(done), streak };
+}
+
+/** The caller's own day for the splash. Unlike dailyGet it does not count a play. Null before the first match. */
+export async function myDay(day: Day, who: Who): Promise<MyDay | null> {
+  if (!who.userId) return null;
+  const matches = await myMatches(day.date, who.userId);
+  if (!matches.length) return null;
+  const [done, streak] = await Promise.all([redis.hGet(k.done(day.date), who.userId), getStreak(who.userId)]);
+  return { date: day.date, board: day.board, matches, sweptOn: done == null ? null : Number(done), streak };
 }
 
 /** Validated, sorted, distinct piece indices for one match. */

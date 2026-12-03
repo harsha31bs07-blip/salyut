@@ -28,6 +28,16 @@ export interface DailyGet {
   streak: Streak | null;
 }
 
+/** What the splash shows a returning player: their own day, read without counting a play. */
+export interface MyDay {
+  date: string;
+  board: Board;
+  matches: PlayedMatch[];
+  /** Match that swept (1..3), 0 for no sweep, null while the day is still open. */
+  sweptOn: number | null;
+  streak: Streak | null;
+}
+
 export interface MatchPlay {
   count: number;
   n: number;

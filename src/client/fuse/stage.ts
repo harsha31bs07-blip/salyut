@@ -145,6 +145,8 @@ export class Stage {
   private st = 0;
   private scale = 1;
   private hitStopUntil = 0;
+  /** Real time until which the final-wave punch-in holds. */
+  private punchUntil = 0;
   private zoom = 1;
   private focus: [number, number] = [0, 0];
   private rockets: Rocket[] = [];
@@ -212,6 +214,32 @@ export class Stage {
     this.canvas.removeEventListener('pointerleave', this.cancel);
   }
 
+  /** Pieces lit by a finished match, drawn still: its print, with the survivors left standing. */
+  private print: number[] | null = null;
+
+  /** Show a finished match without playing it (the splash for a returning player). */
+  showPrint(starts: number[]): void {
+    this.reset();
+    this.print = starts;
+    this.drawPrint();
+  }
+
+  private drawPrint(): void {
+    const starts = this.print;
+    if (!starts) return;
+    this.sctx.clearRect(0, 0, this.scorch.width, this.scorch.height);
+    const r = run(this.board, starts, this.e);
+    const links = this.makeLinks(r.waves);
+    r.waves.forEach((w, wi) =>
+      w.forEach((i) => {
+        this.gone[i] = 1;
+        for (const l of links) if (l.to === i && l.wave === wi) this.fuseLine(l.from, i, wi);
+        this.stamp(this.board.pieces[i]!, wi);
+      }),
+    );
+    this.redraw = true;
+  }
+
   /** Fit the canvas to a CSS width. */
   resize(width: number): void {
     const cell = Math.floor(width / this.board.w);
@@ -240,6 +268,7 @@ export class Stage {
     this.sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.cacheBackground(w, h);
     this.cachePieces();
+    if (!sameSize) this.drawPrint();
     this.redraw = true;
   }
 
@@ -251,6 +280,7 @@ export class Stage {
   /** Fresh board for a new match (also used for practice). */
   reset(): void {
     clearTimeout(this.rewindTimer);
+    this.print = null;
     this.finaleUntil = 0;
     this.redraw = true;
     this.heat = null;
@@ -266,6 +296,7 @@ export class Stage {
     this.stampAt = -1;
     this.stampHit = false;
     this.rewind = null;
+    this.punchUntil = 0;
     this.scorchAlpha = 1;
     this.hooks.onArmed([]);
   }
@@ -367,6 +398,7 @@ export class Stage {
 
   private fire(starts: number[], fromTap = true): void {
     if (fromTap) this.hooks.onFire?.(starts);
+    this.print = null;
     this.heat = null;
     this.heatGone = null;
     this.gone.fill(0);
@@ -429,7 +461,12 @@ export class Stage {
     playWave(wi, wave.map((i) => this.board.pieces[i]!.k));
     if (wi === 0 || wave.length >= 3) hapticBang();
     else hapticWave();
-    if (a.swept && wi === a.waves.length - 1) this.hitStopUntil = performance.now() + 90;
+    // hit-stops: a short one on the first bang, a longer one on the wave that sweeps (off under Reduce Motion)
+    if (!this.reduced && wi === 0 && a.waves.length > 1) this.hitStopUntil = performance.now() + 70;
+    if (a.swept && wi === a.waves.length - 1) {
+      this.hitStopUntil = performance.now() + 90;
+      this.punchUntil = this.hitStopUntil + 150;
+    }
   }
 
   private finish(): void {
@@ -746,7 +783,7 @@ export class Stage {
     this.st += dt;
     const now = this.st;
     if (a) this.focus = a.focus;
-    const zt = !this.reduced && (slow || real < this.hitStopUntil + 150) ? 1.12 : 1;
+    const zt = !this.reduced && (slow || real < this.punchUntil) ? 1.04 : 1;
     this.zoom += (zt - this.zoom) * Math.min(1, rdt / 140);
     if (a) {
       while (a.next < a.waves.length && now - a.t0 >= a.next * WAVE_MS) this.trigger(a.next++);
@@ -864,7 +901,8 @@ export class Stage {
       ctx.translate(-fx, -fy);
     }
     if (this.shake && !this.reduced) {
-      const tr = this.shake * this.shake;
+      // trauma squared, capped at 8 px whatever the cell size
+      const tr = this.shake * this.shake * Math.min(1, 8 / (c * 0.2));
       const t = this.last;
       const ox = (Math.sin(t * 0.041) + Math.sin(t * 0.067 + 1.3)) * 0.5;
       const oy = (Math.sin(t * 0.053 + 2.1) + Math.sin(t * 0.029 + 0.4)) * 0.5;

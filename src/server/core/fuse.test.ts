@@ -5,7 +5,7 @@ import { appRouter } from '../trpc';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import { bumpStreak, dailyGet, dayFor, dayStats, playMatch, PlayError, postDate, shareScore, today, type Day } from './fuse';
+import { bumpStreak, dailyGet, dayFor, dayStats, myDay, playMatch, PlayError, postDate, shareScore, today, type Day } from './fuse';
 import { createDailyPost, postTitle } from './post';
 
 const one = dayFor('2026-12-01')!; // sparks 1
@@ -262,4 +262,16 @@ test('player and per-day stat keys expire within 30 days after writes', async ()
   const oldExpiry = await redis.expireTime(streak);
   await playMatch({ ...one, date: addDays(date, 1) }, who, 1, miss(one));
   expect(await redis.expireTime(streak)).toBeGreaterThan(oldExpiry);
+});
+
+test('myDay: null before a match, then the own matches and result, never counting a play', async () => {
+  const who = user(1);
+  expect(await myDay(one, who)).toBeNull();
+  expect(await myDay(one, { userId: undefined, username: null })).toBeNull();
+  await playMatch(one, who, 1, miss(one));
+  expect(await myDay(one, who)).toMatchObject({ date: one.date, matches: [{ starts: miss(one) }], sweptOn: null });
+  await playMatch(one, who, 2, sweep(one));
+  expect(await myDay(one, who)).toMatchObject({ sweptOn: 2, streak: { cur: 1 } });
+  expect(JSON.stringify(await myDay(one, who))).not.toContain('sweeps');
+  expect(await redis.get('plays:2026-12-01')).toBeFalsy();
 });

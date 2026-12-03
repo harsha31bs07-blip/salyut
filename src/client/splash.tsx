@@ -5,7 +5,7 @@ import { requestExpandedMode } from '@devvit/web/client';
 import { StrictMode, useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
-import { GAME_NAME, type DayStats } from '../shared/api';
+import { GAME_NAME, MATCHES, type DayStats, type MyDay } from '../shared/api';
 import { Stage } from './fuse/stage';
 import { DEMO_BOARD, DEMO_SCRIPT } from './fuse/demo';
 
@@ -16,10 +16,11 @@ const AFTER_FIZZLE = 4200;
 const AFTER_SWEEP = 1400;
 
 /** Silent canned cascade: audio and haptics stay locked because nothing here unlocks them. */
-function useDemo(box: RefObject<HTMLDivElement | null>, canvas: RefObject<HTMLCanvasElement | null>) {
+function useDemo(box: RefObject<HTMLDivElement | null>, canvas: RefObject<HTMLCanvasElement | null>, mine: MyDay | null) {
   // `box` is the flex slot the board may fill; the title, button and live line keep their own height.
   useEffect(() => {
     const el = canvas.current!;
+    const board = mine ? mine.board : DEMO_BOARD;
     let step = 0;
     let timer = 0;
     const next = (ms: number) => {
@@ -32,7 +33,7 @@ function useDemo(box: RefObject<HTMLDivElement | null>, canvas: RefObject<HTMLCa
         s.play(DEMO_SCRIPT[step++ % DEMO_SCRIPT.length]!);
       }, ms);
     };
-    const s = new Stage(el, DEMO_BOARD, {
+    const s = new Stage(el, board, {
       onArmed: () => undefined,
       onResult: (r) => {
         if (!r.swept) return; // the rewind follows; onReady picks up
@@ -45,35 +46,88 @@ function useDemo(box: RefObject<HTMLDivElement | null>, canvas: RefObject<HTMLCa
     });
     const fit = () => {
       const b = box.current!;
-      const byH = ((b.clientHeight - 4) / DEMO_BOARD.h) * DEMO_BOARD.w;
+      const byH = ((b.clientHeight - 4) / board.h) * board.w;
       s.resize(Math.max(70, Math.min(b.clientWidth, 260, byH)));
     };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(box.current!);
-    if (!s.reduced) next(FIRST);
+    // a returning player sees their own print of today's board, still; everyone else the demo
+    const last = mine?.matches.at(-1);
+    if (last) {
+      s.locked = true;
+      s.showPrint(last.starts);
+    } else if (!s.reduced) next(FIRST);
     return () => {
       clearTimeout(timer);
       ro.disconnect();
       s.destroy();
     };
-  }, [box, canvas]);
+  }, [box, canvas, mine]);
+}
+
+/** Time to the next daily board (posted at 00:00 UTC), as "5h 12m". */
+function useNextBoard(): string {
+  const left = () => {
+    const now = new Date();
+    const next = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const m = Math.max(1, Math.ceil((next - now.getTime()) / 60000));
+    return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
+  };
+  const [text, setText] = useState(left);
+  useEffect(() => {
+    const id = window.setInterval(() => setText(left()), 30000);
+    return () => clearInterval(id);
+  }, []);
+  return text;
 }
 
 export const Splash = () => {
   const [stats, setStats] = useState<DayStats | null>(null);
+  const [mine, setMine] = useState<MyDay | null>(null);
   const slot = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  useDemo(slot, canvas);
+  const nextBoard = useNextBoard();
+  useDemo(slot, canvas, mine);
   useEffect(() => {
     trpc.stats.get
       .query()
       .then(setStats)
       .catch(() => undefined);
+    trpc.stats.mine
+      .query()
+      .then(setMine)
+      .catch(() => undefined);
   }, []);
   const done = stats ? stats.players + stats.anon : 0;
   const swept = stats ? stats.hist[1] + stats.hist[2] + stats.hist[3] : 0;
   const open = (e: MouseEvent) => requestExpandedMode(e.nativeEvent, 'game');
+  const n = mine?.board.pieces.length ?? 1;
+  const best = mine ? Math.max(...mine.matches.map((m) => m.count)) : 0;
+  const finished = mine?.sweptOn != null;
+  const live = stats && done > 0 ? `${done} played · ${swept} swept` : '';
+  if (mine)
+    return (
+      <div className="fuse fuse-splash">
+        <h1>{GAME_NAME}</h1>
+        <p className="fuse-tag">
+          {mine.sweptOn ? `Swept on match ${mine.sweptOn}` : finished ? `No sweep · best ${best}/${n}` : `Match ${mine.matches.length} lit ${mine.matches.at(-1)!.count}/${n}`}
+        </p>
+        <p className="fuse-rule">
+          {finished ? (mine.streak ? `Streak ${mine.streak.cur} · best ${mine.streak.best}` : "Your print of today's board") : `${MATCHES - mine.matches.length} ${MATCHES - mine.matches.length === 1 ? 'match' : 'matches'} left`}
+        </p>
+        <div className="fuse-demo" ref={slot} onClick={open} aria-hidden="true">
+          <canvas ref={canvas} className="fuse-canvas" />
+        </div>
+        <button className="fuse-play" onClick={open}>
+          {finished ? "See today's results" : `Light match ${mine.matches.length + 1}`}
+        </button>
+        <p className="fuse-live">
+          {finished ? `Next board in ${nextBoard}` : live || 'Your board is waiting.'}
+          {finished && live && <> · {live}</>}
+        </p>
+      </div>
+    );
   return (
     <div className="fuse fuse-splash">
       <h1>{GAME_NAME}</h1>
