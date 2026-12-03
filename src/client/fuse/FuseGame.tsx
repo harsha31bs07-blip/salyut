@@ -173,27 +173,27 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
       {(done || practice) && (
         <section className="fuse-result">
           {done && (
-            <>
+            <div className="fuse-card">
               <h2>{done.swept ? `Swept on match ${done.swept}` : `No sweep · best ${Math.round(done.best * 100)}%`}</h2>
               <pre>{share}</pre>
-            </>
+            </div>
+          )}
+          {done && (
+            <button className="alt" onClick={() => void navigator.clipboard?.writeText(share)}>
+              Copy result
+            </button>
           )}
           {children}
-          {done && (
-            <>
-              <button className="alt" onClick={() => void navigator.clipboard?.writeText(share)}>
-                Copy result
+          {done && heat?.some((n) => n > 0) && (
+            <div className="fuse-links">
+              <button className="link" onClick={() => setShowHeat(!showHeat)}>
+                {showHeat ? 'Hide the heatmap' : 'See where Reddit lit first'}
               </button>
-              {heat?.some((n) => n > 0) && (
-                <button className="alt" onClick={() => setShowHeat(!showHeat)}>
-                  {showHeat ? 'Hide the heatmap' : 'See where Reddit lit first'}
-                </button>
-              )}
-            </>
+            </div>
           )}
           {done && !practice && (
             <button
-              className="alt"
+              className="link"
               onClick={() => {
                 state.current.practice = true;
                 setPractice(true);

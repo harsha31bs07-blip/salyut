@@ -16,7 +16,8 @@ export interface FuseResult {
 
 const bar = (r: MatchResult) => {
   const on = Math.round((r.count / r.n) * 6);
-  return r.swept ? '🟨'.repeat(6) : '🟧'.repeat(on) + '⬛'.repeat(6 - on);
+  const cells = r.swept ? '🟨'.repeat(6) : '🟧'.repeat(on) + '⬛'.repeat(6 - on);
+  return `${cells} ${r.count}/${r.n}${r.swept ? ' 🎆' : ''}`;
 };
 
 export const toResult = (m: PlayedMatch, n: number): MatchResult => ({ ...m, n, swept: m.count === n });

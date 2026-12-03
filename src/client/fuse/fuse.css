@@ -43,7 +43,14 @@
 .fuse-first { color: var(--teal); }
 .fuse-stats { margin: 10px auto; max-width: 320px; font-size: 14px; text-align: left; }
 .fuse-stats p { text-align: center; margin: 0 0 6px; }
-.fuse-hist { display: grid; grid-template-columns: 70px 1fr 40px; align-items: center; gap: 6px; margin: 3px 0; }
+.fuse-hist { display: grid; grid-template-columns: 96px 1fr 40px; align-items: center; gap: 6px; margin: 3px 0; }
 .fuse-hist i { display: block; height: 12px; border-radius: 3px; background: var(--teal); opacity: 0.55; }
 .fuse-hist.mine i { background: var(--red); opacity: 1; }
 .fuse-hist b { text-align: right; }
+.fuse-hist span { white-space: nowrap; }
+.fuse-hist u { text-decoration: none; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 700; color: var(--paper); background: var(--red); }
+.fuse-hist.mine span { font-weight: 700; }
+.fuse-card { margin: 0 auto 6px; padding: 10px 16px 4px; max-width: 320px; border: 2px solid var(--ink); border-radius: 12px; box-shadow: inset 0 0 0 3px var(--paper), inset 0 0 0 4px var(--ink); }
+.fuse-card h2 { margin-top: 4px; }
+.fuse-links { margin-top: 6px; }
+.fuse button.link { background: none; border: 0; border-radius: 4px; padding: 6px 8px; margin: 0 2px; color: var(--ink); text-decoration: underline; font-weight: 600; }

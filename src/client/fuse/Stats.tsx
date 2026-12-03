@@ -13,7 +13,7 @@ export function Stats({ stats, mine }: { stats: DayStats; mine: number | null })
       </p>
       {rows.map((i) => (
         <div key={i} className={mine === i ? 'fuse-hist mine' : 'fuse-hist'}>
-          <span>{i ? `match ${i}` : 'no sweep'}</span>
+          <span>{i ? `match ${i}` : 'no sweep'}{mine === i && <u>you</u>}</span>
           <i style={{ width: `${Math.max(2, (stats.hist[i] / top) * 100)}%` }} />
           <b>{Math.round((stats.hist[i] / total) * 100)}%</b>
         </div>

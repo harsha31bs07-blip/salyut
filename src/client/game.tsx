@@ -95,7 +95,6 @@ export const App = () => {
           Streak {streak.cur} · best {streak.best}
         </p>
       )}
-      {stats && <Stats stats={stats} mine={sweptOn} />}
       {day.signedIn && sweptOn != null && (
         <>
           {preview ? (
@@ -143,6 +142,7 @@ export const App = () => {
           {shared === 'failed' && <p role="status">Couldn't {preview ? 'post your comment' : 'load your score'}. Try again.</p>}
         </>
       )}
+      {stats && <Stats stats={stats} mine={sweptOn} />}
     </FuseGame>
   );
 };

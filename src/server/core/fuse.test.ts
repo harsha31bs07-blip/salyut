@@ -164,7 +164,7 @@ test('score share previews the saved result and posts it once as a reply to the 
   await redis.set(`postdate:${postId}`, one.date);
   await runWithContext({ ...context, postId }, async () => {
     await caller.match.play({ no: 1, starts: sweep(one) });
-    const text = 'Salyut #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨';
+    const text = `Salyut #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨 ${one.board.pieces.length}/${one.board.pieces.length} 🎆`;
     expect(await caller.comment.preview()).toBe(text);
     expect(submit).not.toHaveBeenCalled();
     expect(await caller.comment.share()).toEqual({ id: 't1_score' });
@@ -200,7 +200,7 @@ test('a finished day without a sweep shares the best percentage and all three ro
   await shareScore(one, who.userId, postId);
   const best = run(one.board, start).count / one.board.pieces.length;
   const filled = Math.round(best * 6);
-  const row = '🟧'.repeat(filled) + '⬛'.repeat(6 - filled);
+  const row = '🟧'.repeat(filled) + '⬛'.repeat(6 - filled) + ` ${run(one.board, start).count}/${one.board.pieces.length}`;
   expect(submit).toHaveBeenLastCalledWith({
     id: 't1_sticky',
     text: `Salyut #1 · ${Math.round(best * 100)}% best\n\n${row}  \n${row}  \n${row}`,
@@ -232,7 +232,7 @@ test('share reuses the existing app sticky on a Redis cache miss', async () => {
   await shareScore(one, who.userId, postId);
   expect(submit).toHaveBeenCalledExactlyOnceWith({
     id: 't1_existing',
-    text: 'Salyut #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨',
+    text: `Salyut #1 · swept on match 1\n\n🟨🟨🟨🟨🟨🟨 ${one.board.pieces.length}/${one.board.pieces.length} 🎆`,
     runAs: 'USER',
   });
   expect(distinguish).not.toHaveBeenCalled();
