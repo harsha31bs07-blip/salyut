@@ -46,8 +46,8 @@ function useDemo(box: RefObject<HTMLDivElement | null>, canvas: RefObject<HTMLCa
     });
     const fit = () => {
       const b = box.current!;
-      const byH = ((b.clientHeight - 4) / board.h) * board.w;
-      s.resize(Math.max(70, Math.min(b.clientWidth, 260, byH)));
+      const byH = ((b.clientHeight - 2) / board.h) * board.w;
+      s.resize(Math.max(70, Math.min(b.clientWidth - 2, 260, byH)));
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -131,7 +131,7 @@ export const Splash = () => {
   return (
     <div className="fuse fuse-splash">
       <h1>{GAME_NAME}</h1>
-      <p className="fuse-tag">One match. Make it count.</p>
+      <p className="fuse-tag fuse-tagline">One match. Make it count.</p>
       <p className="fuse-rule">Light one piece. Clear the board.</p>
       <div className="fuse-demo" ref={slot} onClick={open} aria-hidden="true">
         <canvas ref={canvas} className="fuse-canvas" />

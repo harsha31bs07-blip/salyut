@@ -32,20 +32,27 @@ interface Theme {
   red: string;
   /** Star. */
   star: string;
-  /** Rockets. */
+  /** Row rocket. */
   pink: string;
-  /** Damp bands. */
+  /** Column rocket. */
   teal: string;
   /** Reserved for the sweep finale, the fuse print and the chain counter. */
   gold: string;
+  /** Damp bands. */
+  damp: string;
+  /** Dark spark tip: the high-contrast speck in every burst. */
+  tip: string;
+  /** Steam puff off a damp piece. */
+  steam: string;
 }
-/** Night board inside a matchbox label: the same board in light and dark Reddit themes. */
-const NIGHT: Theme = {
-  paper: '#14212e', paper2: '#0c1620', grid: 'rgba(247,232,200,0.16)', ink: '#081018', cream: '#f7e8c8',
-  red: '#ff795e', star: '#ffc857', pink: '#ff83ae', teal: '#66d8c2', gold: '#ffd166',
+/** Daylight matchbox: ivory board, solid earthy inks. The same light board in light and dark Reddit themes. */
+const DAYLIGHT: Theme = {
+  paper: '#fffaef', paper2: '#fffaef', grid: '#d8c9b4', ink: '#32241f', cream: '#fffdf7',
+  red: '#b5432f', star: '#b06a10', pink: '#a64164', teal: '#267466', gold: '#b06a10',
+  damp: '#57544a', tip: '#873822', steam: '#756a5f',
 };
-const LIGHT: Theme = NIGHT;
-const DARK: Theme = NIGHT;
+const LIGHT: Theme = DAYLIGHT;
+const DARK: Theme = DAYLIGHT;
 const RAY_DIRECTIONS = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const;
 const NO_DASH: number[] = [];
 const PREVIEW_DASH = [4, 5];
@@ -119,7 +126,6 @@ export class Stage {
   private scheme = matchMedia('(prefers-color-scheme: dark)');
   private schemeDark = this.scheme.matches;
   private redraw = true;
-  private grain: HTMLCanvasElement;
   private sky = document.createElement('canvas');
   private dots = document.createElement('canvas');
   private dotPad = 0;
@@ -189,7 +195,6 @@ export class Stage {
     this.hit = new Uint8Array(board.pieces.length);
     this.back = new Float64Array(board.pieces.length).fill(-1e9);
     this.goneAt = new Float64Array(board.pieces.length).fill(-1e9);
-    this.grain = this.makeGrain();
     this.scorch = document.createElement('canvas');
     this.sctx = this.scorch.getContext('2d')!;
     this.index();
@@ -304,17 +309,6 @@ export class Stage {
   private index(): void {
     this.at.fill(-1);
     this.board.pieces.forEach((p, i) => (this.at[p.y * this.board.w + p.x] = i));
-  }
-
-  private makeGrain(): HTMLCanvasElement {
-    const c = document.createElement('canvas');
-    c.width = c.height = 96;
-    const g = c.getContext('2d')!;
-    for (let i = 0; i < 160; i++) {
-      g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(247,232,200,0.035)';
-      g.fillRect(Math.random() * 96, Math.random() * 96, 1.5, 1.5);
-    }
-    return c;
   }
 
   // ---- input ----
@@ -539,7 +533,7 @@ export class Stage {
       if (r.done || now < r.t0 + 460) return;
       r.done = true;
       if (r.big) {
-        // two gold rings, the inner one slower: a chrysanthemum that hangs and droops
+        // a vermilion outer ring and a slower ochre inner one: a chrysanthemum that hangs and droops
         const m = this.reduced ? 16 : 40;
         for (const [ring, f] of [[0, 4.2], [1, 2.4]] as const)
           for (let i = 0; i < m; i++) {
@@ -547,7 +541,7 @@ export class Stage {
             const sp = this.cell * f * (0.95 + Math.random() * 0.1);
             this.emit({
               x: r.x, y: r.ty, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, age: 0,
-              life: 1100 + Math.random() * 400, color: ring || i % 5 ? this.theme.gold : this.theme.cream, size: 2.2 + Math.random() * 1.6,
+              life: 1100 + Math.random() * 400, color: ring ? this.theme.gold : i % 5 ? this.theme.red : this.theme.tip, size: 2.2 + Math.random() * 1.6,
             });
           }
       } else {
@@ -603,14 +597,15 @@ export class Stage {
       this.emit({
         x: (p.x + 0.5) * c + (Math.random() - 0.5) * c * 0.4, y: (p.y + 0.3) * c, vx: (Math.random() - 0.5) * c * 0.6,
         vy: -c * (0.6 + Math.random() * 0.8), age: 0, life: 700 + Math.random() * 500,
-        color: dud ? '#8a7d72' : '#b9d4e0', size: c * 0.18, smoke: true,
+        color: dud ? this.theme.damp : this.theme.steam, size: c * 0.18, smoke: true,
       });
   }
 
   // ---- effects ----
 
   private kindColor(p: Piece): string {
-    return p.k === 'cracker' ? this.theme.red : p.k === 'star' ? this.theme.star : this.theme.pink;
+    const t = this.theme;
+    return p.k === 'cracker' ? t.red : p.k === 'star' ? t.star : p.k === 'row' ? t.pink : t.teal;
   }
 
   /** Who lit whom: for each piece going off in wave wi > 0, the piece in wave wi-1 whose blast reached it last. */
@@ -625,11 +620,11 @@ export class Stage {
     return out;
   }
 
-  /** Ink of the print by wave: hot gold where the chain started, deep coral where it ended. */
+  /** Ink of the print by wave: ochre where the chain started, deep brick where it ended. */
   private waveInk(wi: number): string {
     const k = Math.min(1, wi / 9);
     const mix = (x: number, y: number): number => Math.round(x + (y - x) * k);
-    return `rgb(${mix(255, 255)},${mix(209, 92)},${mix(102, 86)})`;
+    return `rgb(${mix(0x99, 0x8b)},${mix(0x61, 0x46)},${mix(0x15, 0x39)})`;
   }
 
   /** The print the chain leaves: a quiet halftone over the blast area and one solid mark where the piece stood. */
@@ -642,7 +637,7 @@ export class Stage {
     const ink = this.kindColor(p);
     const step = c / 4;
     g.fillStyle = ink;
-    g.globalAlpha = 0.13;
+    g.globalAlpha = 0.09;
     g.beginPath();
     for (const [x, y] of blastCells(this.board, p)) {
       const d = Math.hypot(x - p.x, y - p.y);
@@ -707,7 +702,7 @@ export class Stage {
         const a = off + (i / count) * Math.PI * 2;
         this.emit({
           x: cx, y: cy, vx: Math.cos(a) * s, vy: Math.sin(a) * s - c * 0.4, age: 0,
-          life: 460 + Math.random() * 160, color: i % 4 ? col : this.theme.cream, size: 1.6 + Math.random(),
+          life: 460 + Math.random() * 160, color: i % 4 ? col : this.theme.tip, size: 1.6 + Math.random(),
         });
       }
       return;
@@ -719,7 +714,7 @@ export class Stage {
         const s = c * (0.6 + Math.random() * 1.2);
         this.emit({
           x: cx, y: cy, vx: Math.cos(a) * s, vy: Math.sin(a) * s, age: 0,
-          life: 320 + Math.random() * 200, color: i % 2 ? col : this.theme.cream, size: 1.2 + Math.random(),
+          life: 320 + Math.random() * 200, color: i % 2 ? col : this.theme.tip, size: 1.2 + Math.random(),
         });
       }
       return;
@@ -735,7 +730,7 @@ export class Stage {
       const s = c * (0.3 + Math.random() * 0.6);
       this.emit({
         x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, age: -Math.abs(along / span) * 220, life: 420 + Math.random() * 260,
-        color: i % 3 ? col : this.theme.cream, size: 1.1 + Math.random() * 1.2,
+        color: i % 3 ? col : this.theme.tip, size: 1.1 + Math.random() * 1.2,
       });
     }
   }
@@ -841,32 +836,9 @@ export class Stage {
     this.sky.height = this.canvas.height;
     const ctx = this.sky.getContext('2d')!;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    const sky = ctx.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, t.paper);
-    sky.addColorStop(1, t.paper2);
-    ctx.fillStyle = sky;
+    // flat ivory: no vignette, grain or stars; the grid dots carry the structure
+    ctx.fillStyle = t.paper;
     ctx.fillRect(0, 0, W, H);
-    const vig = ctx.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.35, W / 2, H * 0.45, Math.max(W, H) * 0.75);
-    vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, 'rgba(0,0,0,0.28)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, W, H);
-    const grain = ctx.createPattern(this.grain, 'repeat');
-    if (grain) {
-      ctx.fillStyle = grain;
-      ctx.fillRect(0, 0, W, H);
-    }
-    // a few faint stars, fixed per board so the sky never twinkles under the pieces
-    let seed = b.w * 7919 + b.h * 104729 + b.pieces.length;
-    const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-    for (let i = 0; i < Math.round((W * H) / 2600); i++) {
-      ctx.globalAlpha = 0.12 + rnd() * 0.3;
-      ctx.fillStyle = t.cream;
-      ctx.beginPath();
-      ctx.arc(rnd() * W, rnd() * H, 0.4 + rnd() * 0.7, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
 
     // Keep the outer halves of the edge dots for frames that move the board inward.
     const pad = Math.ceil(2 * this.dpr);
@@ -968,7 +940,7 @@ export class Stage {
       const k = (now - r.t0) / 460;
       const y = H + (r.ty - H) * (1 - (1 - k) ** 2);
       const g = ctx.createLinearGradient(r.x, y + c * 1.6, r.x, y);
-      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0, 'rgba(255,250,239,0)');
       g.addColorStop(1, r.color);
       ctx.strokeStyle = g;
       ctx.lineWidth = c * 0.12;
@@ -982,21 +954,20 @@ export class Stage {
       ctx.arc(r.x, y, c * 0.09, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.globalCompositeOperation = this.noFlash ? 'source-over' : 'lighter';
+    // sparks: opaque ink dashes on paper (additive light would vanish on ivory)
     for (const p of this.particles) {
       if (p.smoke || p.age < 0) continue;
       const pf = Math.max(0, 1 - p.age / p.life);
-      ctx.globalAlpha = pf * Math.min(1, pf * 2.2);
+      ctx.globalAlpha = Math.min(1, pf * 2.2);
       ctx.strokeStyle = p.color;
       ctx.lineCap = 'round';
-      ctx.lineWidth = (p.size * 0.8 + 0.6) * (0.4 + 0.6 * pf);
+      ctx.lineWidth = (p.size * 0.9 + 0.8) * (0.45 + 0.55 * pf);
       ctx.beginPath();
-      ctx.moveTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03);
+      ctx.moveTo(p.x - p.vx * 0.04, p.y - p.vy * 0.04);
       ctx.lineTo(p.x, p.y);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
     ctx.restore();
 
     // chain counter
@@ -1011,9 +982,9 @@ export class Stage {
         ctx.globalAlpha = fade;
         ctx.textBaseline = 'top';
         ctx.font = `800 ${Math.round(c * 0.8)}px 'Baloo 2', ui-rounded, system-ui, sans-serif`;
-        ctx.fillStyle = t.ink;
-        ctx.fillText(String(this.combo.n), 1.5, 1.2);
         ctx.fillStyle = t.gold;
+        ctx.fillText(String(this.combo.n), 1.5, 1.2);
+        ctx.fillStyle = t.red;
         ctx.fillText(String(this.combo.n), 0, 0);
         ctx.restore();
       }
@@ -1024,13 +995,13 @@ export class Stage {
     if (this.heat) this.drawHeat();
 
     if (this.boardFlash) {
-      // light adds to the night sky (a plain gold fill turns the navy olive)
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.3 * this.boardFlash;
-      ctx.fillStyle = t.gold;
-      ctx.fillRect(0, 0, W, H);
+      // no full-board wash on paper: an ochre frame pulses in from the board edge
+      const lw = c * 0.3 * this.boardFlash;
+      ctx.globalAlpha = Math.min(1, this.boardFlash * 1.6);
+      ctx.strokeStyle = t.gold;
+      ctx.lineWidth = lw;
+      ctx.strokeRect(lw / 2, lw / 2, W - lw, H - lw);
       ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = 'source-over';
     }
   }
 
@@ -1045,7 +1016,8 @@ export class Stage {
     }
     total ||= 1;
     ctx.save();
-    ctx.fillStyle = 'rgba(6,12,18,0.6)';
+    // ivory veil so the percentages sit above the board, not inside it
+    ctx.fillStyle = 'rgba(255,250,239,0.8)';
     ctx.fillRect(0, 0, c * b.w, c * b.h);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1057,20 +1029,22 @@ export class Stage {
       const k = n / max;
       const cx = (p.x + 0.5) * c;
       const cy = (p.y + 0.5) * c;
-      ctx.fillStyle = k > 0.66 ? t.red : k > 0.33 ? t.gold : t.teal;
-      ctx.strokeStyle = t.cream;
-      ctx.lineWidth = Math.max(1.5, c * 0.04);
+      // heat-high / heat-mid / heat-low with a hairline edge
+      const hot = k > 0.66;
+      ctx.fillStyle = hot ? '#903f2d' : k > 0.33 ? '#f4d99f' : '#dfece1';
+      ctx.strokeStyle = '#917b66';
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(cx, cy, c * (0.26 + 0.2 * k), 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = t.ink;
+      ctx.fillStyle = hot ? t.cream : t.ink;
       ctx.fillText(`${Math.round((n / total) * 100)}%`, cx, cy);
     }
     ctx.restore();
   }
 
-  /** Riso stamp: slams in from large with overshoot, two inks nudged apart. */
+  /** Rubber stamp: slams in from large with overshoot; vermilion on a paper patch, ochre a hair off register. */
   private drawStamp(age: number): void {
     const { ctx, cell: c, board: b, theme: t } = this;
     const k = Math.min(1, age / 240);
@@ -1087,7 +1061,9 @@ export class Stage {
     const text = this.stampLabel;
     const w = ctx.measureText(text).width + c * 0.7;
     const h = c * 1.15;
-    for (const [dx, dy, col] of [[2, 1.6, t.gold], [0, 0, t.pink]] as const) {
+    ctx.fillStyle = t.cream;
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    for (const [dx, dy, col] of [[1.5, 1.2, t.gold], [0, 0, t.red]] as const) {
       ctx.strokeStyle = col;
       ctx.lineWidth = 4;
       ctx.strokeRect(-w / 2 + dx, -h / 2 + dy, w, h);
@@ -1111,25 +1087,21 @@ export class Stage {
     if (p.k === 'cracker') {
       const f0 = this.noFlash ? 0 : Math.max(0, 1 - k * 2.6);
       const flash = f0 * f0 * (3 - 2 * f0) * s.flash;
-      const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, c * 1.4);
-      g.addColorStop(0, `rgba(255,236,150,${0.95 * flash})`);
-      g.addColorStop(0.18, `rgba(255,200,80,${0.6 * flash})`);
-      g.addColorStop(0.45, s.color);
-      g.addColorStop(0.7, 'rgba(255,255,255,0)');
-      g.addColorStop(1, 'rgba(255,255,255,0)');
+      // on paper: a flat ink tint over the 3x3 footprint, then a square outline opening to its edge
+      const x0 = Math.max(0, p.x - 1) * c;
+      const y0 = Math.max(0, p.y - 1) * c;
+      const x1 = Math.min(b.w, p.x + 2) * c;
+      const y1 = Math.min(b.h, p.y + 2) * c;
       if (flash > 0) {
-        ctx.globalAlpha = flash * 0.75;
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(cx, cy, c * 1.4, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = 0.14 * flash;
+        ctx.fillStyle = s.color;
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
       }
-      ctx.globalAlpha = Math.max(0, 1 - k) * 0.9;
+      const r = c * (0.3 + ease * 1.2);
+      ctx.globalAlpha = Math.max(0, 1 - k);
       ctx.strokeStyle = s.color;
-      ctx.lineWidth = 2.2 * (1 - k) ** 2 + 0.3;
-      ctx.beginPath();
-      ctx.arc(cx, cy, c * (0.3 + ease * 1.3), 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.lineWidth = 2.6 * (1 - k) ** 1.5 + 0.6;
+      ctx.strokeRect(Math.max(x0, cx - r), Math.max(y0, cy - r), Math.min(x1, cx + r) - Math.max(x0, cx - r), Math.min(y1, cy + r) - Math.max(y0, cy - r));
       ctx.globalAlpha = 1;
       return;
     }
@@ -1150,25 +1122,25 @@ export class Stage {
       const tx = hx - dx * tail;
       const ty = hy - dy * tail;
       const g = ctx.createLinearGradient(tx, ty, hx, hy);
-      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0, 'rgba(255,250,239,0)');
       g.addColorStop(1, s.color);
       ctx.globalAlpha = fade;
       ctx.strokeStyle = g;
-      ctx.lineWidth = c * (p.k === 'star' ? 0.16 : 0.22);
+      ctx.lineWidth = c * (p.k === 'star' ? 0.13 : 0.16);
       ctx.beginPath();
       ctx.moveTo(tx, ty);
       ctx.lineTo(hx, hy);
       ctx.stroke();
-      ctx.fillStyle = this.theme.gold;
+      ctx.fillStyle = this.theme.tip;
       ctx.beginPath();
-      ctx.arc(hx, hy, c * 0.1, 0, Math.PI * 2);
+      ctx.arc(hx, hy, c * 0.09, 0, Math.PI * 2);
       ctx.fill();
     }
     const core = this.noFlash ? 0 : Math.max(0, 1 - k * 3);
-    ctx.globalAlpha = core * 0.8;
+    ctx.globalAlpha = core * 0.35;
     ctx.fillStyle = s.color;
     ctx.beginPath();
-    ctx.arc(cx, cy, c * (0.25 + 0.4 * core), 0, Math.PI * 2);
+    ctx.arc(cx, cy, c * (0.2 + 0.25 * core), 0, Math.PI * 2);
     ctx.fill();
     ctx.globalAlpha = 1;
   }
@@ -1208,7 +1180,7 @@ export class Stage {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     if (p.damp) {
-      ctx.strokeStyle = t.teal;
+      ctx.strokeStyle = t.damp;
       ctx.lineWidth = Math.max(1.5, c * 0.05);
       ctx.setLineDash(damp ? NO_DASH : DAMP_DASH);
       for (const r of damp ? [0.43, 0.52] : [0.47]) {
@@ -1245,7 +1217,7 @@ export class Stage {
   private cachePieces(): void {
     const c = this.cell;
     const kinds = ['cracker', 'star', 'row', 'col'] as const;
-    const colors = [this.theme.red, this.theme.star, this.theme.pink, this.theme.pink];
+    const colors = [this.theme.red, this.theme.star, this.theme.pink, this.theme.teal];
     for (let k = 0; k < kinds.length; k++) {
       const kind = kinds[k]!;
       const col = colors[k]!;
@@ -1267,9 +1239,10 @@ export class Stage {
 
     const spark = this.spriteContext(c * 0.28);
     const halo = spark.createRadialGradient(0, 0, 0, 0, 0, c * 0.14);
-    halo.addColorStop(0, 'rgba(255,236,160,0.95)');
-    halo.addColorStop(0.4, 'rgba(255,190,60,0.5)');
-    halo.addColorStop(1, 'rgba(255,190,60,0)');
+    // a small solid ember, not a glow: vermilion core, ochre rim
+    halo.addColorStop(0, 'rgba(181,67,47,1)');
+    halo.addColorStop(0.45, 'rgba(176,106,16,0.85)');
+    halo.addColorStop(0.6, 'rgba(176,106,16,0)');
     spark.fillStyle = halo;
     spark.fillRect(-c * 0.14, -c * 0.14, c * 0.28, c * 0.28);
     this.spark = spark.canvas;
@@ -1327,7 +1300,7 @@ export class Stage {
     ctx.restore();
     // square seal
     const sq = c * 0.2;
-    ctx.fillStyle = glow ? '#fffaf0' : this.theme.cream;
+    ctx.fillStyle = this.theme.cream;
     ctx.fillRect(-sq / 2, oy - sq / 2, sq, sq);
     ctx.strokeStyle = this.shade(col, -0.45);
     ctx.lineWidth = c * 0.025;
@@ -1340,7 +1313,7 @@ export class Stage {
     const sway = this.reduced ? 0 : Math.sin(now / 280 + i) * c * 0.025;
     const fx = c * 0.17 + sway;
     const fy = cy0 - c * 0.13;
-    ctx.strokeStyle = '#d8c7a2';
+    ctx.strokeStyle = '#917b66';
     ctx.lineWidth = c * 0.035;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -1353,7 +1326,7 @@ export class Stage {
     const sr = c * 0.1 * flicker;
     const size = (this.spark.width / this.dpr) * flicker;
     ctx.drawImage(this.spark, fx - size / 2, fy - size / 2, size, size);
-    ctx.strokeStyle = '#ffd27a';
+    ctx.strokeStyle = this.theme.gold;
     ctx.lineWidth = c * 0.014;
     ctx.beginPath();
     for (let k = 0; k < 4; k++) {

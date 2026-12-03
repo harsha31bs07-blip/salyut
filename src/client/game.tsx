@@ -71,8 +71,11 @@ export const App = () => {
     return false;
   }, [date]);
 
-  if (error) return <p className="fuse-msg">Couldn't load today's board. Close and reopen the post to try again.</p>;
-  if (!day) return <p className="fuse-msg">Loading…</p>;
+  if (!day) return (
+    <div className="fuse">
+      <p className="fuse-msg">{error ? "Couldn't load today's board. Close and reopen the post to try again." : 'Loading…'}</p>
+    </div>
+  );
 
   const title = `${GAME_NAME} #${day.number}`;
   const streak = last?.streak ?? day.streak;
@@ -89,41 +92,50 @@ export const App = () => {
       onMatch={onMatch}
       heat={stats?.taps ?? null}
     >
-      {last?.firstSweeper && <p className="fuse-first">First sweep of the day. That was you.</p>}
       {streak && (
         <p className="fuse-streak">
           Streak {streak.cur} · best {streak.best}
         </p>
       )}
+      {stats && <Stats stats={stats} mine={sweptOn} />}
+      {last?.firstSweeper && <p className="fuse-first">First sweep of the day. That was you.</p>}
       {day.signedIn && sweptOn != null && (
         <>
           {preview ? (
-            <section aria-label="Comment preview">
+            <section className="fuse-card" aria-label="Comment preview">
               <pre>{preview}</pre>
-              <button
-                disabled={shared === 'posting'}
-                onClick={() => {
-                  setShared('posting');
-                  trpc.comment.share
-                    .mutate()
-                    .then(() => {
-                      setPreview(null);
-                      setShared('posted');
-                    })
-                    .catch(() => setShared('failed'));
-                }}
-              >
-                {shared === 'posting' ? 'Posting…' : 'Post comment'}
-              </button>
-              <button className="alt" disabled={shared === 'posting'} onClick={() => {
-                setPreview(null);
-                setShared('');
-              }}>
-                Cancel
-              </button>
+              <div className="fuse-comment-actions">
+                <button
+                  className="alt"
+                  disabled={shared === 'posting'}
+                  onClick={() => {
+                    setShared('posting');
+                    trpc.comment.share
+                      .mutate()
+                      .then(() => {
+                        setPreview(null);
+                        setShared('posted');
+                      })
+                      .catch(() => setShared('failed'));
+                  }}
+                >
+                  {shared === 'posting' ? 'Posting…' : 'Post comment'}
+                </button>
+                <button
+                  className="alt"
+                  disabled={shared === 'posting'}
+                  onClick={() => {
+                    setPreview(null);
+                    setShared('');
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
             </section>
           ) : (
             <button
+              className="alt"
               disabled={shared === 'loading' || shared === 'posted'}
               onClick={() => {
                 setShared('loading');
@@ -142,7 +154,6 @@ export const App = () => {
           {shared === 'failed' && <p role="status">Couldn't {preview ? 'post your comment' : 'load your score'}. Try again.</p>}
         </>
       )}
-      {stats && <Stats stats={stats} mine={sweptOn} />}
     </FuseGame>
   );
 };
