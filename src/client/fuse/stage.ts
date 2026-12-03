@@ -30,13 +30,13 @@ interface Theme {
   cream: string;
   /** Cracker. */
   red: string;
-  /** Star. */
+  /** Amber fold of the star, also used for unoutlined marks on paper. */
   star: string;
   /** Row rocket. */
-  pink: string;
+  row: string;
   /** Column rocket. */
-  teal: string;
-  /** Reserved for the sweep finale, the fuse print and the chain counter. */
+  col: string;
+  /** Sunflower face of the star and highlights in the fireworks. */
   gold: string;
   /** Damp bands. */
   damp: string;
@@ -48,7 +48,7 @@ interface Theme {
 /** Daylight matchbox: ivory board, solid earthy inks. The same light board in light and dark Reddit themes. */
 const DAYLIGHT: Theme = {
   paper: '#fffaef', paper2: '#fffaef', grid: '#d8c9b4', ink: '#32241f', cream: '#fffdf7',
-  red: '#b5432f', star: '#b06a10', pink: '#a64164', teal: '#267466', gold: '#b06a10',
+  red: '#b5432f', star: '#ba880e', row: '#234d73', col: '#429583', gold: '#f3c43b',
   damp: '#57544a', tip: '#873822', steam: '#756a5f',
 };
 const LIGHT: Theme = DAYLIGHT;
@@ -511,7 +511,7 @@ export class Stage {
   /** Shells rise off the bottom and burst over the board, then the stamp slams down. */
   private launchFinale(): void {
     const { cell: c, board: b } = this;
-    const cols = [this.theme.red, this.theme.pink, this.theme.teal, this.theme.red];
+    const cols = [this.theme.red, this.theme.row, this.theme.col, this.theme.red];
     const k = this.reduced ? 0 : 4;
     for (let i = 0; i < k; i++)
       this.rockets.push({
@@ -605,7 +605,7 @@ export class Stage {
 
   private kindColor(p: Piece): string {
     const t = this.theme;
-    return p.k === 'cracker' ? t.red : p.k === 'star' ? t.star : p.k === 'row' ? t.pink : t.teal;
+    return p.k === 'cracker' ? t.red : t[p.k];
   }
 
   /** Who lit whom: for each piece going off in wave wi > 0, the piece in wave wi-1 whose blast reached it last. */
@@ -1191,7 +1191,7 @@ export class Stage {
       ctx.setLineDash(NO_DASH);
     }
     if (armed || dud) {
-      ctx.strokeStyle = armed ? t.gold : t.red;
+      ctx.strokeStyle = armed ? t.star : t.red;
       ctx.lineWidth = 3;
       ctx.setLineDash(dud ? DUD_DASH : NO_DASH);
       ctx.beginPath();
@@ -1217,7 +1217,7 @@ export class Stage {
   private cachePieces(): void {
     const c = this.cell;
     const kinds = ['cracker', 'star', 'row', 'col'] as const;
-    const colors = [this.theme.red, this.theme.star, this.theme.pink, this.theme.teal];
+    const colors = [this.theme.red, this.theme.star, this.theme.row, this.theme.col];
     for (let k = 0; k < kinds.length; k++) {
       const kind = kinds[k]!;
       const col = colors[k]!;
@@ -1239,10 +1239,10 @@ export class Stage {
 
     const spark = this.spriteContext(c * 0.28);
     const halo = spark.createRadialGradient(0, 0, 0, 0, 0, c * 0.14);
-    // a small solid ember, not a glow: vermilion core, ochre rim
-    halo.addColorStop(0, 'rgba(181,67,47,1)');
-    halo.addColorStop(0.45, 'rgba(176,106,16,0.85)');
-    halo.addColorStop(0.6, 'rgba(176,106,16,0)');
+    // Brick ember with a gold rim.
+    halo.addColorStop(0, this.theme.red);
+    halo.addColorStop(0.45, this.theme.gold + 'd9');
+    halo.addColorStop(0.6, this.theme.gold + '00');
     spark.fillStyle = halo;
     spark.fillRect(-c * 0.14, -c * 0.14, c * 0.28, c * 0.28);
     this.spark = spark.canvas;
@@ -1269,47 +1269,101 @@ export class Stage {
     return `rgb(${m(n >> 16)},${m((n >> 8) & 255)},${m(n & 255)})`;
   }
 
-  /** Flat two-tone fill with a hard dark outline: pieces read as printed silhouettes on the night board. */
-  private ink(ctx: CanvasRenderingContext2D, col: string): void {
+  /** Chunky printed sticker: an off-register ink shadow, then a thick dark outline around a flat fill. */
+  private ink(ctx: CanvasRenderingContext2D, col: string, path?: () => void): void {
+    const c = this.cell;
+    if (path) {
+      ctx.save();
+      ctx.translate(c * 0.04, c * 0.05);
+      path();
+      ctx.fillStyle = ctx.strokeStyle = 'rgba(50,36,31,0.3)';
+      ctx.lineWidth = c * 0.065;
+      ctx.stroke();
+      ctx.fill();
+      ctx.restore();
+      path();
+    }
     ctx.strokeStyle = this.theme.ink;
-    ctx.lineWidth = this.cell * 0.045;
+    ctx.lineWidth = c * 0.065;
     ctx.stroke();
     ctx.fillStyle = col;
     ctx.fill();
   }
 
-  /** Squat paper firecracker: rolled body, dark end bands, a cream square seal (its blast is a square). */
+  /** Fat paper firecracker lying on its side: a wrapped cylinder with a lit end face and a cream band with a square mark (its blast is a square). */
   private artCracker(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
     const c = this.cell;
-    const w = c * 0.56;
-    const h = c * 0.44;
+    const w = c * 0.8;
+    const h = c * 0.48;
     const oy = c * 0.06;
+    const rx = c * 0.09;
+    const top = oy - h / 2;
+    const bot = oy + h / 2;
     const body = glow ? this.shade(col, 0.35) : col;
-    ctx.beginPath();
-    ctx.roundRect(-w / 2, oy - h / 2, w, h, c * 0.06);
-    this.ink(ctx, body);
-    // shaded right third + one highlight stripe
+    const path = (): void => {
+      ctx.beginPath();
+      ctx.moveTo(-w / 2 + rx, top);
+      ctx.lineTo(w / 2 - rx, top);
+      ctx.ellipse(w / 2 - rx, oy, rx, h / 2, 0, -Math.PI / 2, Math.PI / 2);
+      ctx.lineTo(-w / 2 + rx, bot);
+      ctx.ellipse(-w / 2 + rx, oy, rx, h / 2, 0, Math.PI / 2, (3 * Math.PI) / 2);
+      ctx.closePath();
+    };
+    this.ink(ctx, body, path);
     ctx.save();
+    path();
     ctx.clip();
-    ctx.fillStyle = this.shade(col, -0.28);
-    ctx.fillRect(w * 0.18, oy - h / 2, w, h);
-    ctx.fillRect(-w / 2, oy - h / 2, w, h * 0.16);
-    ctx.fillRect(-w / 2, oy + h / 2 - h * 0.16, w, h * 0.16);
-    ctx.fillStyle = 'rgba(255,255,255,0.32)';
-    ctx.fillRect(-w * 0.36, oy - h * 0.34, w * 0.09, h * 0.68);
-    ctx.restore();
-    // square seal
-    const sq = c * 0.2;
+    ctx.fillStyle = this.shade(col, -0.16);
+    for (let k = -5; k <= 5; k++) {
+      const x0 = k * c * 0.15;
+      ctx.beginPath();
+      ctx.moveTo(x0, top - c * 0.05);
+      ctx.lineTo(x0 + c * 0.065, top - c * 0.05);
+      ctx.lineTo(x0 - c * 0.105, bot + c * 0.05);
+      ctx.lineTo(x0 - c * 0.17, bot + c * 0.05);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.fillRect(-w / 2, top + h * 0.13, w, h * 0.12);
+    ctx.fillStyle = 'rgba(40,20,15,0.24)';
+    ctx.fillRect(-w / 2, oy + h * 0.22, w, h * 0.3);
+    // cream band round the middle
+    const bw = c * 0.26;
     ctx.fillStyle = this.theme.cream;
-    ctx.fillRect(-sq / 2, oy - sq / 2, sq, sq);
-    ctx.strokeStyle = this.shade(col, -0.45);
-    ctx.lineWidth = c * 0.025;
-    ctx.strokeRect(-sq / 2 + c * 0.035, oy - sq / 2 + c * 0.035, sq - c * 0.07, sq - c * 0.07);
+    ctx.fillRect(-bw / 2, top, bw, h);
+    ctx.fillStyle = 'rgba(40,20,15,0.12)';
+    ctx.fillRect(-bw / 2, oy + h * 0.22, bw, h * 0.3);
+    ctx.strokeStyle = this.theme.ink;
+    ctx.lineWidth = c * 0.03;
+    ctx.beginPath();
+    ctx.moveTo(-bw / 2, top);
+    ctx.lineTo(-bw / 2, bot);
+    ctx.moveTo(bw / 2, top);
+    ctx.lineTo(bw / 2, bot);
+    ctx.stroke();
+    ctx.restore();
+    const m = c * 0.13;
+    ctx.fillStyle = this.shade(col, -0.15);
+    ctx.fillRect(-m / 2, oy - m / 2, m, m);
+    // end face: rolled paper, a lighter disc with a dark core
+    ctx.fillStyle = this.shade(col, 0.45);
+    ctx.strokeStyle = this.theme.ink;
+    ctx.lineWidth = c * 0.035;
+    ctx.beginPath();
+    ctx.ellipse(w / 2 - rx, oy, rx, h / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = this.shade(col, -0.1);
+    ctx.lineWidth = c * 0.02;
+    ctx.beginPath();
+    ctx.ellipse(w / 2 - rx, oy, rx * 0.5, h * 0.26, 0, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   private drawFuse(now: number, i: number): void {
     const { ctx, cell: c } = this;
-    const cy0 = c * 0.06 - c * 0.22;
+    const cy0 = c * 0.06 - c * 0.26;
     const sway = this.reduced ? 0 : Math.sin(now / 280 + i) * c * 0.025;
     const fx = c * 0.17 + sway;
     const fy = cy0 - c * 0.13;
@@ -1337,82 +1391,112 @@ export class Stage {
     ctx.stroke();
   }
 
-  /** Upright four-point spark: its points are the four blast arms. Lit and shaded halves, one cream glint. */
+  /** Four folded gold rays point along the blast axes, with a cream spark at their intersection. */
   private artStar(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
     const c = this.cell;
-    const R = c * 0.42;
-    const r = c * 0.12;
     const pt = (a: number, d: number): [number, number] => [Math.cos(a) * d, Math.sin(a) * d];
-    ctx.beginPath();
+    const starPath = (R: number, r: number): void => {
+      ctx.beginPath();
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2 - Math.PI / 2;
+        const [tx, ty] = pt(a, R);
+        const [nx, ny] = pt(a + Math.PI / 4, r);
+        if (k === 0) ctx.moveTo(tx, ty);
+        else ctx.lineTo(tx, ty);
+        ctx.lineTo(nx, ny);
+      }
+      ctx.closePath();
+    };
+    const R = c * 0.5;
+    const r = c * 0.17;
+    this.ink(ctx, glow ? this.shade(this.theme.gold, 0.35) : this.theme.gold, () => starPath(R, r));
+    // An amber fold runs to each tip, leaving the wider half of each ray sunlit.
+    ctx.fillStyle = col;
     for (let k = 0; k < 4; k++) {
       const a = (k * Math.PI) / 2 - Math.PI / 2;
       const [tx, ty] = pt(a, R);
       const [nx, ny] = pt(a + Math.PI / 4, r);
-      if (k === 0) ctx.moveTo(tx, ty);
-      else ctx.lineTo(tx, ty);
-      ctx.lineTo(nx, ny);
-    }
-    ctx.closePath();
-    this.ink(ctx, glow ? this.shade(col, 0.4) : col);
-    // shaded facet on the clockwise side of each arm
-    ctx.fillStyle = this.shade(col, -0.3);
-    for (let k = 0; k < 4; k++) {
-      const a = (k * Math.PI) / 2 - Math.PI / 2;
-      const [tx, ty] = pt(a, R * 0.93);
-      const [nx, ny] = pt(a + Math.PI / 4, r * 0.85);
       ctx.beginPath();
-      ctx.moveTo(0, 0);
+      ctx.moveTo(nx * 0.45, ny * 0.45);
       ctx.lineTo(tx, ty);
       ctx.lineTo(nx, ny);
       ctx.closePath();
       ctx.fill();
     }
+    // small cream spark at the heart, turned 45 degrees
+    ctx.save();
+    ctx.rotate(Math.PI / 4);
+    starPath(c * 0.15, c * 0.06);
     ctx.fillStyle = this.theme.cream;
-    ctx.beginPath();
-    ctx.arc(-c * 0.035, -c * 0.035, c * 0.04, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  /** Double-ended dart lying along its blast line: pointed both ends, shaded lower half, small fins, cream port. */
-  private artRocket(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
-    const c = this.cell;
-    const L = c * 0.4;
-    const T = c * 0.15;
-    const N = T * 1.2;
-    // fins
-    ctx.fillStyle = this.shade(col, -0.45);
     ctx.strokeStyle = this.theme.ink;
     ctx.lineWidth = c * 0.03;
-    for (const sy of [-1, 1]) {
+    ctx.stroke();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /** Fat double-ended rocket lying along its blast line: dark nose cones, big fins, a ringed cream porthole. */
+  private artRocket(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
+    const c = this.cell;
+    const L = c * 0.5;
+    const T = c * 0.18;
+    const N = T * 1.5;
+    const finPath = (sy: number): void => {
       ctx.beginPath();
-      ctx.moveTo(-T * 0.9, sy * T * 0.6);
-      ctx.lineTo(0, sy * T * 1.75);
-      ctx.lineTo(T * 0.9, sy * T * 0.6);
+      ctx.moveTo(-T * 1.15, sy * T * 0.5);
+      ctx.quadraticCurveTo(-T * 0.3, sy * T * 1.3, T * 0.2, sy * T * 1.85);
+      ctx.lineTo(T * 1.0, sy * T * 0.5);
       ctx.closePath();
-      ctx.stroke();
-      ctx.fill();
-    }
-    ctx.beginPath();
-    ctx.moveTo(-L, 0);
-    ctx.lineTo(-L + N, -T);
-    ctx.lineTo(L - N, -T);
-    ctx.lineTo(L, 0);
-    ctx.lineTo(L - N, T);
-    ctx.lineTo(-L + N, T);
-    ctx.closePath();
-    this.ink(ctx, glow ? this.shade(col, 0.4) : col);
+    };
+    for (const sy of [-1, 1]) this.ink(ctx, this.shade(col, -0.35), () => finPath(sy));
+    const body = (): void => {
+      ctx.beginPath();
+      ctx.moveTo(-L, 0);
+      ctx.quadraticCurveTo(-L + N * 0.35, -T, -L + N, -T);
+      ctx.lineTo(L - N, -T);
+      ctx.quadraticCurveTo(L - N * 0.35, -T, L, 0);
+      ctx.quadraticCurveTo(L - N * 0.35, T, L - N, T);
+      ctx.lineTo(-L + N, T);
+      ctx.quadraticCurveTo(-L + N * 0.35, T, -L, 0);
+      ctx.closePath();
+    };
+    this.ink(ctx, glow ? this.shade(col, 0.4) : col, body);
     ctx.save();
+    body();
     ctx.clip();
-    ctx.fillStyle = this.shade(col, -0.28);
-    ctx.fillRect(-L, T * 0.1, 2 * L, T);
+    ctx.fillStyle = this.shade(col, -0.25);
+    ctx.fillRect(-L, T * 0.25, 2 * L, T);
+    // dark nose cones split off by a cream band
+    ctx.fillStyle = this.shade(col, -0.5);
+    ctx.fillRect(-L, -T, N * 0.6, 2 * T);
+    ctx.fillRect(L - N * 0.6, -T, N * 0.6, 2 * T);
+    ctx.fillStyle = this.theme.cream;
+    ctx.fillRect(-L + N * 0.6, -T, c * 0.05, 2 * T);
+    ctx.fillRect(L - N * 0.6 - c * 0.05, -T, c * 0.05, 2 * T);
+    ctx.fillStyle = 'rgba(40,20,15,0.16)';
+    ctx.fillRect(-L, T * 0.25, 2 * L, T);
+    ctx.strokeStyle = this.theme.ink;
+    ctx.lineWidth = c * 0.03;
+    ctx.beginPath();
+    ctx.moveTo(-L + N * 0.6, -T);
+    ctx.lineTo(-L + N * 0.6, T);
+    ctx.moveTo(L - N * 0.6, -T);
+    ctx.lineTo(L - N * 0.6, T);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    ctx.fillRect(-L + N, -T * 0.7, 2 * (L - N), T * 0.28);
     ctx.restore();
     ctx.fillStyle = this.theme.cream;
+    ctx.strokeStyle = this.theme.ink;
+    ctx.lineWidth = c * 0.035;
     ctx.beginPath();
-    ctx.arc(0, 0, T * 0.42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = this.shade(col, -0.45);
-    ctx.lineWidth = c * 0.02;
+    ctx.arc(0, 0, T * 0.55, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.fill();
+    ctx.fillStyle = this.shade(col, -0.2);
+    ctx.beginPath();
+    ctx.arc(0, 0, T * 0.25, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   /** Cream chevrons off both ends of a rocket, nudging outward along its line. */
@@ -1421,7 +1505,7 @@ export class Stage {
     const nudge = this.reduced ? 0 : (1 + Math.sin(now / 260 + i)) * c * 0.012;
     const w = cap.width / this.dpr;
     const h = cap.height / this.dpr;
-    const x = c * 0.44 + nudge - w / 2;
+    const x = c * 0.55 + nudge - w / 2;
     ctx.save();
     if (!horiz) ctx.rotate(Math.PI / 2);
     ctx.drawImage(cap, x, -h / 2, w, h);

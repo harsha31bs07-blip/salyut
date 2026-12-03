@@ -15,9 +15,9 @@
   --grid: #D8C9B4;
   --red: #B5432F;
   --on-red: #FFFDF7;
-  --piece-star: #B06A10;
-  --piece-row: #A64164;
-  --piece-col: #267466;
+  --piece-star: #BA880E;
+  --piece-row: #234D73;
+  --piece-col: #429583;
   --piece-damp: #57544A;
   --success: #25634F;
   --miss: #85412E;
@@ -26,7 +26,7 @@
   --heat-mid: #F4D99F;
   --heat-high: #903F2D;
   --teal: var(--success);
-  --gold: var(--piece-star);
+  --gold: #F3C43B;
   --radius-board: 10px;
   --radius-card: 12px;
   --radius-control: 8px;
