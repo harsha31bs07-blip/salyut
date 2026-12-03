@@ -2,11 +2,12 @@
 @font-face { font-family: 'Baloo 2'; font-weight: 700; font-display: swap; src: url('./fonts/baloo-2-latin-700-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Baloo 2'; font-weight: 800; font-display: swap; src: url('./fonts/baloo-2-latin-800-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Bungee'; font-weight: 400; font-display: swap; src: url('./fonts/bungee-latin-400-normal.woff2') format('woff2'); }
-.fuse { --paper:#eaf5f3; --ink:#173b44; --red:#e0452b; --teal:#17998a; --gold:#f2b631;
+/* Matchbox label around a night board: cream label + ink in light mode, ink label + cream lettering in dark. */
+.fuse { --paper:#f6ead0; --ink:#10262b; --red:#c23b22; --on-red:#fff; --teal:#11766b; --gold:#c98a00;
   max-width: 430px; margin: 0 auto; padding: 12px 16px 24px; color: var(--ink); font: 16px/1.35 'Baloo 2', ui-rounded, 'Trebuchet MS', system-ui, sans-serif;
   background: var(--paper); min-height: 100vh; box-sizing: border-box; user-select: none; -webkit-user-select: none; }
-@media (prefers-color-scheme: dark) { .fuse { --paper:#10262b; --ink:#efe3cf; --red:#ee5a3d; --teal:#27b3a2; --gold:#f7c24a; } }
-.fuse-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; }
+@media (prefers-color-scheme: dark) { .fuse { --paper:#10262b; --ink:#f7e8c8; --red:#ff795e; --on-red:#10262b; --teal:#66d8c2; --gold:#ffc857; } }
+.fuse-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px; padding-bottom: 6px; border-bottom: 5px double var(--ink); }
 .fuse h1 { margin: 0; font-family: 'Bungee', 'Baloo 2', system-ui, sans-serif; font-weight: 400; font-size: 24px; letter-spacing: 0.02em; text-transform: uppercase; }
 .fuse-head p { margin: 0; opacity: 0.65; font-size: 13px; }
 .fuse-pips { display: flex; gap: 6px; align-items: center; }
@@ -15,7 +16,8 @@
 .fuse-icon { background: none; border: 0; font-size: 18px; padding: 4px; cursor: pointer; }
 .fuse-opts { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; margin: 0 0 8px; font-size: 14px; }
 .fuse-opts input { accent-color: var(--red); }
-.fuse-canvas { display: block; margin: 0 auto; touch-action: none; border: 2px solid var(--ink); border-radius: 6px; }
+.fuse-canvas { display: block; margin: 0 auto; touch-action: none; border: 2px solid var(--ink); border-radius: 6px; background: #101b26;
+  box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--ink); }
 .fuse-msg { min-height: 24px; margin: 10px 0 0; text-align: center; font-weight: 600; }
 .fuse-result { margin-top: 12px; text-align: center; }
 .fuse-result h2 { margin: 0 0 6px; font-size: 22px; color: var(--red); }
@@ -32,9 +34,11 @@
 .fuse-splash > .fuse-demo { flex: 1 1 0; min-height: 0; align-self: stretch; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .fuse-demo .fuse-canvas { pointer-events: none; }
 .fuse-tag { margin: 0; font-size: 18px; }
-.fuse-play { font: inherit; font-weight: 700; padding: 12px 22px; border-radius: 999px; border: 2px solid var(--ink); background: var(--red); color: #fff; cursor: pointer; }
+.fuse-rule { margin: -6px 0 0; font-size: 14px; opacity: 0.75; }
+.fuse-splash h1 { padding-bottom: 4px; border-bottom: 5px double var(--ink); }
+.fuse-play { font: inherit; font-weight: 700; padding: 12px 22px; border-radius: 999px; border: 2px solid var(--ink); background: var(--red); color: var(--on-red); cursor: pointer; }
 .fuse-live { margin: 0; font-size: 14px; opacity: 0.8; }
-@media (max-height: 400px) { .fuse-splash { gap: 6px; } .fuse-splash h1 { font-size: 28px; } .fuse-tag { font-size: 15px; } }
+@media (max-height: 400px) { .fuse-splash { gap: 6px; } .fuse-splash h1 { font-size: 28px; } .fuse-tag { font-size: 15px; } .fuse-rule { display: none; } }
 .fuse-streak, .fuse-first { margin: 8px 0 0; font-weight: 700; }
 .fuse-first { color: var(--teal); }
 .fuse-stats { margin: 10px auto; max-width: 320px; font-size: 14px; text-align: left; }

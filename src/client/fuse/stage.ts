@@ -19,18 +19,33 @@ const easeOutBack = (x: number): number => 1 + 2.7 * (x - 1) ** 3 + 1.7 * (x - 1
 const easeInBack = (x: number): number => 2.7 * x ** 3 - 1.7 * x ** 2;
 
 interface Theme {
+  /** Top of the night sky. */
   paper: string;
   /** Bottom of the sky gradient. */
   paper2: string;
   grid: string;
+  /** Near-black ink: outlines and shadows. */
   ink: string;
+  /** Label cream: lettering and highlights on the night board. */
+  cream: string;
+  /** Cracker. */
   red: string;
+  /** Star. */
+  star: string;
+  /** Rockets. */
   pink: string;
+  /** Damp bands. */
   teal: string;
+  /** Reserved for the sweep finale, the fuse print and the chain counter. */
   gold: string;
 }
-const LIGHT: Theme = { paper: '#f2fbf8', paper2: '#d6ecec', grid: 'rgba(20,80,90,0.14)', ink: '#173b44', red: '#f2564a', pink: '#e8457a', teal: '#0f8f86', gold: '#f2ad1c' };
-const DARK: Theme = LIGHT;
+/** Night board inside a matchbox label: the same board in light and dark Reddit themes. */
+const NIGHT: Theme = {
+  paper: '#14212e', paper2: '#0c1620', grid: 'rgba(247,232,200,0.16)', ink: '#081018', cream: '#f7e8c8',
+  red: '#ff795e', star: '#ffc857', pink: '#ff83ae', teal: '#66d8c2', gold: '#ffd166',
+};
+const LIGHT: Theme = NIGHT;
+const DARK: Theme = NIGHT;
 const RAY_DIRECTIONS = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const;
 const NO_DASH: number[] = [];
 const PREVIEW_DASH = [4, 5];
@@ -140,6 +155,8 @@ export class Stage {
   private shake = 0;
   /** First-tap counts per piece (the community heatmap), drawn over the board when set. */
   private heat: number[] | null = null;
+  /** Which pieces were gone before the heatmap brought them back. */
+  private heatGone: Uint8Array | null = null;
   private boardFlash = 0;
   private raf = 0;
   private press: { idx: number; timer: number; long: boolean } | null = null;
@@ -233,6 +250,7 @@ export class Stage {
     this.finaleUntil = 0;
     this.redraw = true;
     this.heat = null;
+    this.heatGone = null;
     this.gone.fill(0);
     this.hit.fill(0);
     this.armed = [];
@@ -257,8 +275,8 @@ export class Stage {
     const c = document.createElement('canvas');
     c.width = c.height = 96;
     const g = c.getContext('2d')!;
-    for (let i = 0; i < 420; i++) {
-      g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.35)';
+    for (let i = 0; i < 160; i++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(247,232,200,0.035)';
       g.fillRect(Math.random() * 96, Math.random() * 96, 1.5, 1.5);
     }
     return c;
@@ -323,13 +341,16 @@ export class Stage {
 
   /** Overlay where everyone's first tap landed (counts per piece), or clear it with null. */
   showHeat(counts: number[] | null): void {
+    this.redraw = true;
     if (!counts?.some((n) => n > 0)) {
-      if (this.heat) this.redraw = true;
+      if (this.heat && this.heatGone) this.gone.set(this.heatGone);
       this.heat = null;
+      this.heatGone = null;
       return;
     }
-    // Bring the whole board back (a sweep leaves it empty) so the heat sits on the pieces.
-    this.reset();
+    // Bring the whole board back (a sweep leaves it empty) so the heat sits on the pieces; the print stays.
+    this.heatGone ??= this.gone.slice();
+    this.gone.fill(0);
     this.heat = counts;
   }
 
@@ -343,6 +364,7 @@ export class Stage {
   private fire(starts: number[], fromTap = true): void {
     if (fromTap) this.hooks.onFire?.(starts);
     this.heat = null;
+    this.heatGone = null;
     this.gone.fill(0);
     this.hit.fill(0);
     this.duds = [];
@@ -389,8 +411,8 @@ export class Stage {
       this.goneAt[i] = now;
       this.burst(p, wi);
       this.shells.push({ p, t0: now, color: this.kindColor(p), life: p.k === 'cracker' ? 480 : 540, flash });
-      this.stamp(p);
-      for (const l of a.links) if (l.to === i && l.wave === wi) this.fuseLine(l.from, i);
+      for (const l of a.links) if (l.to === i && l.wave === wi) this.fuseLine(l.from, i, wi);
+      this.stamp(p, wi);
       for (const j of this.e[i]!) {
         if (a.goneWave[j]! > wi + 1 && this.board.pieces[j]!.damp && !this.hit[j]) {
           this.hit[j] = 1;
@@ -531,7 +553,7 @@ export class Stage {
   // ---- effects ----
 
   private kindColor(p: Piece): string {
-    return p.k === 'cracker' ? this.theme.red : p.k === 'star' ? this.theme.gold : this.theme.pink;
+    return p.k === 'cracker' ? this.theme.red : p.k === 'star' ? this.theme.star : this.theme.pink;
   }
 
   /** Who lit whom: for each piece going off in wave wi > 0, the piece in wave wi-1 whose blast reached it last. */
@@ -546,53 +568,66 @@ export class Stage {
     return out;
   }
 
-  /** Halftone dots in the blast area, printed into the scorch layer. Two inks, nudged apart (misregistration). */
-  private stamp(p: Piece): void {
+  /** Ink of the print by wave: hot gold where the chain started, deep coral where it ended. */
+  private waveInk(wi: number): string {
+    const k = Math.min(1, wi / 9);
+    const mix = (x: number, y: number): number => Math.round(x + (y - x) * k);
+    return `rgb(${mix(255, 255)},${mix(209, 92)},${mix(102, 86)})`;
+  }
+
+  /** The print the chain leaves: a quiet halftone over the blast area and one solid mark where the piece stood. */
+  private stamp(p: Piece, wi: number): void {
     this.hasScorch = true;
     const g = this.sctx;
     const c = this.cell;
     const cx = (p.x + 0.5) * c;
     const cy = (p.y + 0.5) * c;
-    const burn = g.createRadialGradient(cx, cy, 0, cx, cy, c * 0.9);
-    burn.addColorStop(0, 'rgba(20,70,80,0.08)');
-    burn.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = burn;
-    g.fillRect(cx - c, cy - c, c * 2, c * 2);
     const ink = this.kindColor(p);
     const step = c / 4;
+    g.fillStyle = ink;
+    g.globalAlpha = 0.13;
+    g.beginPath();
     for (const [x, y] of blastCells(this.board, p)) {
       const d = Math.hypot(x - p.x, y - p.y);
-      const r = Math.max(0.6, step * 0.34 * (1 - Math.min(d, 4) / 5.5));
+      const r = Math.max(0.7, step * 0.3 * (1 - Math.min(d, 4) / 5.5));
       for (let u = 0; u < 4; u++)
         for (let v = 0; v < 4; v++) {
           if (((u + v) & 1) !== 0) continue; // checker thins the screen
           const px = x * c + (u + 0.5) * step;
           const py = y * c + (v + 0.5) * step;
-          g.globalAlpha = 0.09;
-          g.fillStyle = ink;
-          g.beginPath();
+          g.moveTo(px + r, py);
           g.arc(px, py, r, 0, Math.PI * 2);
-          g.fill();
-          g.globalAlpha = 0.05;
-          g.fillStyle = this.theme.ink;
-          g.beginPath();
-          g.arc(px + 1.5, py + 1.2, r * 0.8, 0, Math.PI * 2);
-          g.fill();
         }
     }
+    g.fill();
+    // scorch ring + solid centre mark, tinted by wave so the order of the chain reads afterwards
+    g.globalAlpha = 0.5;
+    g.strokeStyle = ink;
+    g.lineWidth = c * 0.03;
+    g.beginPath();
+    g.arc(cx, cy, c * 0.2, 0, Math.PI * 2);
+    g.stroke();
     g.globalAlpha = 1;
+    g.fillStyle = this.waveInk(wi);
+    g.beginPath();
+    g.arc(cx, cy, c * 0.1, 0, Math.PI * 2);
+    g.fill();
+    g.strokeStyle = this.theme.ink;
+    g.lineWidth = c * 0.025;
+    g.stroke();
   }
 
-  /** Thin gold fuse line from the piece that lit it. */
-  private fuseLine(from: number, to: number): void {
+  /** Fuse line from the piece that lit it, in the wave's ink. */
+  private fuseLine(from: number, to: number, wi: number): void {
     const a = this.board.pieces[from]!;
     const b = this.board.pieces[to]!;
     const c = this.cell;
     const g = this.sctx;
-    g.strokeStyle = this.theme.gold;
-    g.globalAlpha = 0.55;
-    g.lineWidth = 1.5;
-    g.setLineDash([3, 3]);
+    g.strokeStyle = this.waveInk(wi);
+    g.globalAlpha = 0.75;
+    g.lineWidth = Math.max(1.5, c * 0.04);
+    g.lineCap = 'round';
+    g.setLineDash([c * 0.1, c * 0.08]);
     g.beginPath();
     g.moveTo((a.x + 0.5) * c, (a.y + 0.5) * c);
     g.lineTo((b.x + 0.5) * c, (b.y + 0.5) * c);
@@ -606,7 +641,7 @@ export class Stage {
     const cx = (p.x + 0.5) * c;
     const cy = (p.y + 0.5) * c;
     const count = this.reduced ? 5 : 12 + Math.min(wi, 8);
-    const cols = [this.kindColor(p), this.theme.gold, this.kindColor(p)];
+    const cols = [this.kindColor(p), this.theme.cream, this.kindColor(p)];
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const s = c * (1.2 + Math.random() * 3.2);
@@ -694,13 +729,27 @@ export class Stage {
     sky.addColorStop(1, t.paper2);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, W, H);
-    const halo = ctx.createRadialGradient(W / 2, H * 0.45, 0, W / 2, H * 0.45, Math.max(W, H) * 0.7);
-    halo.addColorStop(0, 'rgba(255,255,255,0.55)');
-    halo.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = halo;
+    const vig = ctx.createRadialGradient(W / 2, H * 0.45, Math.min(W, H) * 0.35, W / 2, H * 0.45, Math.max(W, H) * 0.75);
+    vig.addColorStop(0, 'rgba(0,0,0,0)');
+    vig.addColorStop(1, 'rgba(0,0,0,0.28)');
+    ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = ctx.createPattern(this.grain, 'repeat')!;
-    ctx.fillRect(0, 0, W, H);
+    const grain = ctx.createPattern(this.grain, 'repeat');
+    if (grain) {
+      ctx.fillStyle = grain;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // a few faint stars, fixed per board so the sky never twinkles under the pieces
+    let seed = b.w * 7919 + b.h * 104729 + b.pieces.length;
+    const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < Math.round((W * H) / 2600); i++) {
+      ctx.globalAlpha = 0.12 + rnd() * 0.3;
+      ctx.fillStyle = t.cream;
+      ctx.beginPath();
+      ctx.arc(rnd() * W, rnd() * H, 0.4 + rnd() * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
 
     // Keep the outer halves of the edge dots for frames that move the board inward.
     const pad = Math.ceil(2 * this.dpr);
@@ -778,15 +827,7 @@ export class Stage {
         const sc = ga < 60 ? 1 + 0.3 * Math.sin((ga / 60) * (Math.PI / 2)) : 1.3 * (1 - easeInBack((ga - 60) / 150));
         if (sc > 0.02) this.drawPiece(p, cx, cy, i, now, sc);
       }
-      if (this.gone[i]) {
-        ctx.fillStyle = this.kindColor(p);
-        ctx.globalAlpha = 0.3;
-        ctx.beginPath();
-        ctx.arc(cx, cy, c * 0.08, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        continue;
-      }
+      if (this.gone[i]) continue;
       this.drawPiece(p, cx, cy, i, now);
     }
 
@@ -823,6 +864,7 @@ export class Stage {
       ctx.arc(r.x, y, c * 0.09, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalCompositeOperation = 'lighter';
     for (const p of this.particles) {
       if (p.smoke) continue;
       const pf = Math.max(0, 1 - p.age / p.life);
@@ -864,10 +906,13 @@ export class Stage {
     if (this.heat) this.drawHeat();
 
     if (this.boardFlash) {
-      ctx.globalAlpha = 0.35 * this.boardFlash;
+      // light adds to the night sky (a plain gold fill turns the navy olive)
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = 0.3 * this.boardFlash;
       ctx.fillStyle = t.gold;
       ctx.fillRect(0, 0, W, H);
       ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'source-over';
     }
   }
 
@@ -882,7 +927,7 @@ export class Stage {
     }
     total ||= 1;
     ctx.save();
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillStyle = 'rgba(6,12,18,0.6)';
     ctx.fillRect(0, 0, c * b.w, c * b.h);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1028,14 +1073,13 @@ export class Stage {
     ctx.translate(cx + shiver, cy + bob);
     ctx.scale(breathe * extra, breathe * extra);
     if (!this.reduced) {
-      if (p.k === 'star') ctx.rotate(now / 2400 + i);
-      else if (p.k === 'cracker') ctx.rotate(Math.sin(now / 340 + i * 1.3) * 0.1);
+      if (p.k === 'cracker') ctx.rotate(Math.sin(now / 340 + i * 1.3) * 0.06);
     }
     const sprite = this.pieceSprites.get(p.k)![(damp ? 2 : 0) + (glow > 0.5 ? 1 : 0)]!;
     const size = sprite.width / this.dpr;
     ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
     if (p.k !== 'star') {
-      ctx.globalAlpha = damp ? 0.62 : 1;
+      ctx.globalAlpha = damp ? 0.78 : 1;
       if (p.k === 'cracker') this.drawFuse(now, i);
       else this.drawRocketCaps(p.k === 'row', now, i);
       ctx.globalAlpha = 1;
@@ -1043,12 +1087,14 @@ export class Stage {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     if (p.damp) {
-      ctx.strokeStyle = this.hit[i] ? t.gold : t.ink;
-      ctx.lineWidth = 2;
-      ctx.setLineDash(damp ? DAMP_DASH : NO_DASH);
-      ctx.beginPath();
-      ctx.arc(0, 0, c * 0.46, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.strokeStyle = t.teal;
+      ctx.lineWidth = Math.max(1.5, c * 0.05);
+      ctx.setLineDash(damp ? NO_DASH : DAMP_DASH);
+      for (const r of damp ? [0.43, 0.52] : [0.47]) {
+        ctx.beginPath();
+        ctx.arc(0, 0, c * r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.setLineDash(NO_DASH);
     }
     if (armed || dud) {
@@ -1062,7 +1108,7 @@ export class Stage {
     ctx.restore();
   }
 
-  // ---- piece art (drawn at the piece centre, one cell = c). One light from the top left; gold metal accents. ----
+  // ---- piece art (drawn at the piece centre, one cell = c). Flat inks, hard outlines, one light from the top left. ----
 
   private spriteContext(w: number, h = w): CanvasRenderingContext2D {
     const sprite = document.createElement('canvas');
@@ -1078,16 +1124,16 @@ export class Stage {
   private cachePieces(): void {
     const c = this.cell;
     const kinds = ['cracker', 'star', 'row', 'col'] as const;
-    const colors = [this.theme.red, this.theme.gold, this.theme.pink, this.theme.pink];
+    const colors = [this.theme.red, this.theme.star, this.theme.pink, this.theme.pink];
     for (let k = 0; k < kinds.length; k++) {
       const kind = kinds[k]!;
       const col = colors[k]!;
       const sprites = [];
       for (let state = 0; state < 4; state++) {
         const ctx = this.spriteContext(c * 1.2);
-        ctx.globalAlpha = state >= 2 ? 0.62 : 1;
+        ctx.globalAlpha = state >= 2 ? 0.78 : 1;
         const glow = state % 2 === 1;
-        if (kind === 'cracker') this.artBomb(ctx, col, glow);
+        if (kind === 'cracker') this.artCracker(ctx, col, glow);
         else if (kind === 'star') this.artStar(ctx, col, glow);
         else {
           if (kind === 'col') ctx.rotate(Math.PI / 2);
@@ -1107,14 +1153,18 @@ export class Stage {
     spark.fillRect(-c * 0.14, -c * 0.14, c * 0.28, c * 0.28);
     this.spark = spark.canvas;
 
-    const T = c * 0.135;
-    const cap = this.spriteContext(T * 2.8, T * 2);
-    cap.fillStyle = this.metal(cap, 0, -T, 0, T);
+    const T = c * 0.1;
+    const cap = this.spriteContext(T * 2.4, T * 2.4);
+    cap.fillStyle = this.theme.cream;
+    cap.strokeStyle = this.theme.ink;
+    cap.lineWidth = c * 0.02;
     cap.beginPath();
-    cap.moveTo(0, -T * 0.92);
-    cap.quadraticCurveTo(T * 1.25, -T * 0.6, T * 1.35, 0);
-    cap.quadraticCurveTo(T * 1.25, T * 0.6, 0, T * 0.92);
+    cap.moveTo(T * 0.9, 0);
+    cap.lineTo(-T * 0.3, -T * 0.75);
+    cap.lineTo(-T * 0.05, 0);
+    cap.lineTo(-T * 0.3, T * 0.75);
     cap.closePath();
+    cap.stroke();
     cap.fill();
     this.rocketCap = cap.canvas;
   }
@@ -1125,81 +1175,56 @@ export class Stage {
     return `rgb(${m(n >> 16)},${m((n >> 8) & 255)},${m(n & 255)})`;
   }
 
-  /** Brushed-gold gradient across a span. */
-  private metal(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number): CanvasGradient {
-    const g = ctx.createLinearGradient(x0, y0, x1, y1);
-    g.addColorStop(0, '#fff3c8');
-    g.addColorStop(0.35, '#e9b949');
-    g.addColorStop(0.6, '#a9761c');
-    g.addColorStop(1, '#f2d27a');
-    return g;
-  }
-
-  /** Soft tinted drop shadow for the next fill (cleared with noShadow). */
-  private lift(ctx: CanvasRenderingContext2D, col: string): void {
-    ctx.shadowColor = this.shade(col, -0.55).replace('rgb', 'rgba').replace(')', ',0.35)');
-    ctx.shadowBlur = this.cell * 0.16;
-    ctx.shadowOffsetY = this.cell * 0.06;
-  }
-  private noShadow(ctx: CanvasRenderingContext2D): void {
-    ctx.shadowColor = 'transparent';
-    ctx.shadowBlur = 0;
-    ctx.shadowOffsetY = 0;
-  }
-
-  /** Glossy enamel sphere with a gold collar and a thin fuse ending in a live spark. */
-  private artBomb(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
-    const c = this.cell;
-    const R = c * 0.28;
-    const oy = c * 0.07;
-    // body
-    this.lift(ctx, col);
-    const g = ctx.createRadialGradient(-R * 0.4, oy - R * 0.45, R * 0.05, 0, oy, R * 1.1);
-    g.addColorStop(0, glow ? '#fff3c4' : this.shade(col, 0.45));
-    g.addColorStop(0.45, col);
-    g.addColorStop(1, this.shade(col, -0.5));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, oy, R, 0, Math.PI * 2);
-    ctx.fill();
-    this.noShadow(ctx);
-    // rim light (bottom right) and specular (top left)
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.lineWidth = c * 0.018;
-    ctx.beginPath();
-    ctx.arc(0, oy, R * 0.9, 0.15 * Math.PI, 0.55 * Math.PI);
+  /** Flat two-tone fill with a hard dark outline: pieces read as printed silhouettes on the night board. */
+  private ink(ctx: CanvasRenderingContext2D, col: string): void {
+    ctx.strokeStyle = this.theme.ink;
+    ctx.lineWidth = this.cell * 0.045;
     ctx.stroke();
-    const sp = ctx.createRadialGradient(-R * 0.38, oy - R * 0.42, 0, -R * 0.38, oy - R * 0.42, R * 0.4);
-    sp.addColorStop(0, 'rgba(255,255,255,0.9)');
-    sp.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = sp;
-    ctx.beginPath();
-    ctx.arc(-R * 0.38, oy - R * 0.42, R * 0.4, 0, Math.PI * 2);
+    ctx.fillStyle = col;
     ctx.fill();
-    // gold collar
-    const cy0 = oy - R * 1.08;
-    ctx.fillStyle = this.metal(ctx, -R * 0.3, 0, R * 0.3, 0);
+  }
+
+  /** Squat paper firecracker: rolled body, dark end bands, a cream square seal (its blast is a square). */
+  private artCracker(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
+    const c = this.cell;
+    const w = c * 0.56;
+    const h = c * 0.44;
+    const oy = c * 0.06;
+    const body = glow ? this.shade(col, 0.35) : col;
     ctx.beginPath();
-    ctx.roundRect(-R * 0.3, cy0, R * 0.6, R * 0.26, R * 0.07);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(90,55,10,0.35)';
-    ctx.fillRect(-R * 0.3, cy0 + R * 0.19, R * 0.6, R * 0.04);
+    ctx.roundRect(-w / 2, oy - h / 2, w, h, c * 0.06);
+    this.ink(ctx, body);
+    // shaded right third + one highlight stripe
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = this.shade(col, -0.28);
+    ctx.fillRect(w * 0.18, oy - h / 2, w, h);
+    ctx.fillRect(-w / 2, oy - h / 2, w, h * 0.16);
+    ctx.fillRect(-w / 2, oy + h / 2 - h * 0.16, w, h * 0.16);
+    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    ctx.fillRect(-w * 0.36, oy - h * 0.34, w * 0.09, h * 0.68);
+    ctx.restore();
+    // square seal
+    const sq = c * 0.2;
+    ctx.fillStyle = glow ? '#fffaf0' : this.theme.cream;
+    ctx.fillRect(-sq / 2, oy - sq / 2, sq, sq);
+    ctx.strokeStyle = this.shade(col, -0.45);
+    ctx.lineWidth = c * 0.025;
+    ctx.strokeRect(-sq / 2 + c * 0.035, oy - sq / 2 + c * 0.035, sq - c * 0.07, sq - c * 0.07);
   }
 
   private drawFuse(now: number, i: number): void {
     const { ctx, cell: c } = this;
-    const R = c * 0.28;
-    const cy0 = c * 0.07 - R * 1.08;
-    // fuse
+    const cy0 = c * 0.06 - c * 0.22;
     const sway = this.reduced ? 0 : Math.sin(now / 280 + i) * c * 0.025;
-    const fx = c * 0.19 + sway;
-    const fy = cy0 - R * 0.42;
-    ctx.strokeStyle = '#6d5a48';
-    ctx.lineWidth = c * 0.03;
+    const fx = c * 0.17 + sway;
+    const fy = cy0 - c * 0.13;
+    ctx.strokeStyle = '#d8c7a2';
+    ctx.lineWidth = c * 0.035;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(0, cy0);
-    ctx.bezierCurveTo(0, cy0 - R * 0.4, c * 0.12, cy0 - R * 0.05, fx, fy);
+    ctx.bezierCurveTo(0, cy0 - c * 0.1, c * 0.1, cy0 - c * 0.02, fx, fy);
     ctx.stroke();
     // spark: soft halo + thin rays
     const fl = this.reduced ? 0.8 : 0.6 + 0.4 * Math.sin(now / 45 + i * 2);
@@ -1207,8 +1232,8 @@ export class Stage {
     const sr = c * 0.1 * flicker;
     const size = (this.spark.width / this.dpr) * flicker;
     ctx.drawImage(this.spark, fx - size / 2, fy - size / 2, size, size);
-    ctx.strokeStyle = '#ffb300';
-    ctx.lineWidth = c * 0.012;
+    ctx.strokeStyle = '#ffd27a';
+    ctx.lineWidth = c * 0.014;
     ctx.beginPath();
     for (let k = 0; k < 4; k++) {
       const a = (k * Math.PI) / 4 + (this.reduced ? 0 : now / 400);
@@ -1218,18 +1243,12 @@ export class Stage {
     ctx.stroke();
   }
 
-  /** Faceted gold gem in a four-point star cut: each arm split into a lit and a shaded facet. */
+  /** Upright four-point spark: its points are the four blast arms. Lit and shaded halves, one cream glint. */
   private artStar(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
     const c = this.cell;
-    const R = c * 0.4;
-    const r = c * 0.16;
+    const R = c * 0.42;
+    const r = c * 0.12;
     const pt = (a: number, d: number): [number, number] => [Math.cos(a) * d, Math.sin(a) * d];
-    const light = glow ? '#fff6d0' : '#ffe9a6';
-    const mid = col;
-    const dark = this.shade(col, -0.35);
-    // silhouette with a tinted shadow
-    this.lift(ctx, col);
-    ctx.fillStyle = mid;
     ctx.beginPath();
     for (let k = 0; k < 4; k++) {
       const a = (k * Math.PI) / 2 - Math.PI / 2;
@@ -1240,96 +1259,75 @@ export class Stage {
       ctx.lineTo(nx, ny);
     }
     ctx.closePath();
-    ctx.fill();
-    this.noShadow(ctx);
-    // facets: light comes from the top left
+    this.ink(ctx, glow ? this.shade(col, 0.4) : col);
+    // shaded facet on the clockwise side of each arm
+    ctx.fillStyle = this.shade(col, -0.3);
     for (let k = 0; k < 4; k++) {
       const a = (k * Math.PI) / 2 - Math.PI / 2;
-      const [tx, ty] = pt(a, R);
-      for (const side of [-1, 1]) {
-        const [nx, ny] = pt(a + (side * Math.PI) / 4, r);
-        const facing = Math.cos(a + (side * Math.PI) / 4 - (-3 * Math.PI) / 4); // 1 = faces the light
-        ctx.fillStyle = facing > 0.3 ? light : facing > -0.3 ? mid : dark;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(tx, ty);
-        ctx.lineTo(nx, ny);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-    // fine edges and a glint
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = c * 0.012;
-    ctx.beginPath();
-    for (let k = 0; k < 4; k++) {
-      const [tx, ty] = pt((k * Math.PI) / 2 - Math.PI / 2, R);
+      const [tx, ty] = pt(a, R * 0.93);
+      const [nx, ny] = pt(a + Math.PI / 4, r * 0.85);
+      ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(tx, ty);
-    }
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    ctx.arc(-r * 0.25, -r * 0.25, c * 0.022, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  /** Sleek double-ended rocket: enamel capsule, gold nose caps, thin gold bands, small fins. */
-  private artRocket(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
-    const c = this.cell;
-    const L = c * 0.29;
-    const T = c * 0.135;
-    // fins
-    ctx.fillStyle = this.shade(col, -0.4);
-    for (const sy of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(-T * 0.8, sy * T * 0.5);
-      ctx.quadraticCurveTo(0, sy * T * 2.0, T * 0.8, sy * T * 0.5);
+      ctx.lineTo(nx, ny);
       ctx.closePath();
       ctx.fill();
     }
-    // body
-    this.lift(ctx, col);
-    const g = ctx.createLinearGradient(0, -T, 0, T);
-    g.addColorStop(0, glow ? '#fff6d0' : this.shade(col, 0.5));
-    g.addColorStop(0.35, col);
-    g.addColorStop(1, this.shade(col, -0.45));
-    ctx.fillStyle = g;
+    ctx.fillStyle = this.theme.cream;
     ctx.beginPath();
-    ctx.roundRect(-L, -T, 2 * L, 2 * T, T);
-    ctx.fill();
-    this.noShadow(ctx);
-    // specular stripe along the top
-    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-    ctx.lineWidth = c * 0.016;
-    ctx.beginPath();
-    ctx.moveTo(-L * 0.7, -T * 0.55);
-    ctx.lineTo(L * 0.7, -T * 0.55);
-    ctx.stroke();
-    // thin gold bands
-    ctx.fillStyle = this.metal(ctx, 0, -T, 0, T);
-    ctx.fillRect(-L * 0.45 - c * 0.012, -T, c * 0.024, 2 * T);
-    ctx.fillRect(L * 0.45 - c * 0.012, -T, c * 0.024, 2 * T);
-    // gold-ringed porthole
-    ctx.fillStyle = this.metal(ctx, -T, -T, T, T);
-    ctx.beginPath();
-    ctx.arc(0, 0, T * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-    const w = ctx.createRadialGradient(-T * 0.12, -T * 0.12, 0, 0, 0, T * 0.36);
-    w.addColorStop(0, '#f4fdff');
-    w.addColorStop(1, '#8fc9d6');
-    ctx.fillStyle = w;
-    ctx.beginPath();
-    ctx.arc(0, 0, T * 0.36, 0, Math.PI * 2);
+    ctx.arc(-c * 0.035, -c * 0.035, c * 0.04, 0, Math.PI * 2);
     ctx.fill();
   }
 
+  /** Double-ended dart lying along its blast line: pointed both ends, shaded lower half, small fins, cream port. */
+  private artRocket(ctx: CanvasRenderingContext2D, col: string, glow: boolean): void {
+    const c = this.cell;
+    const L = c * 0.4;
+    const T = c * 0.15;
+    const N = T * 1.2;
+    // fins
+    ctx.fillStyle = this.shade(col, -0.45);
+    ctx.strokeStyle = this.theme.ink;
+    ctx.lineWidth = c * 0.03;
+    for (const sy of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(-T * 0.9, sy * T * 0.6);
+      ctx.lineTo(0, sy * T * 1.75);
+      ctx.lineTo(T * 0.9, sy * T * 0.6);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.moveTo(-L, 0);
+    ctx.lineTo(-L + N, -T);
+    ctx.lineTo(L - N, -T);
+    ctx.lineTo(L, 0);
+    ctx.lineTo(L - N, T);
+    ctx.lineTo(-L + N, T);
+    ctx.closePath();
+    this.ink(ctx, glow ? this.shade(col, 0.4) : col);
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = this.shade(col, -0.28);
+    ctx.fillRect(-L, T * 0.1, 2 * L, T);
+    ctx.restore();
+    ctx.fillStyle = this.theme.cream;
+    ctx.beginPath();
+    ctx.arc(0, 0, T * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = this.shade(col, -0.45);
+    ctx.lineWidth = c * 0.02;
+    ctx.stroke();
+  }
+
+  /** Cream chevrons off both ends of a rocket, nudging outward along its line. */
   private drawRocketCaps(horiz: boolean, now: number, i: number): void {
     const { ctx, cell: c, rocketCap: cap } = this;
-    const nudge = this.reduced ? 0 : (1 + Math.sin(now / 260 + i)) * c * 0.01;
+    const nudge = this.reduced ? 0 : (1 + Math.sin(now / 260 + i)) * c * 0.012;
     const w = cap.width / this.dpr;
     const h = cap.height / this.dpr;
-    const x = c * (0.29 - 0.135 * 0.3) + nudge - w / 2;
+    const x = c * 0.44 + nudge - w / 2;
     ctx.save();
     if (!horiz) ctx.rotate(Math.PI / 2);
     ctx.drawImage(cap, x, -h / 2, w, h);

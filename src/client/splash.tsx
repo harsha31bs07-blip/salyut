@@ -1,7 +1,7 @@
 import './index.css';
 import './fuse/fuse.css';
 
-import { context, requestExpandedMode } from '@devvit/web/client';
+import { requestExpandedMode } from '@devvit/web/client';
 import { StrictMode, useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
@@ -9,10 +9,11 @@ import { GAME_NAME, type DayStats } from '../shared/api';
 import { Stage } from './fuse/stage';
 import { DEMO_BOARD, DEMO_SCRIPT } from './fuse/demo';
 
-/** Pauses in the loop (ms): before the first match, after a fizzle's rewind, after a sweep's stamp. */
-const FIRST = 900;
-const AFTER_FIZZLE = 700;
-const AFTER_SWEEP = 3200;
+/** Pauses in the loop (ms). The feed mostly shows the full board at rest (a still that reads at a glance);
+ *  a cascade plays now and then, and the swept board is held only briefly. */
+const FIRST = 2600;
+const AFTER_FIZZLE = 4200;
+const AFTER_SWEEP = 1400;
 
 /** Silent canned cascade: audio and haptics stay locked because nothing here unlocks them. */
 function useDemo(box: RefObject<HTMLDivElement | null>, canvas: RefObject<HTMLCanvasElement | null>) {
@@ -77,6 +78,7 @@ export const Splash = () => {
     <div className="fuse fuse-splash">
       <h1>{GAME_NAME}</h1>
       <p className="fuse-tag">One match. Make it count.</p>
+      <p className="fuse-rule">Light one piece. Clear the board.</p>
       <div className="fuse-demo" ref={slot} onClick={open} aria-hidden="true">
         <canvas ref={canvas} className="fuse-canvas" />
       </div>
@@ -84,7 +86,7 @@ export const Splash = () => {
         Light today's board
       </button>
       <p className="fuse-live">
-        {stats && done > 0 ? `${done} played · ${swept} swept${stats.firstSweeper ? ` · first: u/${stats.firstSweeper}` : ''}` : `Hi ${context.username ?? 'there'}. Be the first to sweep it.`}
+        {stats && done > 0 ? `${done} played · ${swept} swept${stats.firstSweeper ? ` · first: u/${stats.firstSweeper}` : ''}` : 'New board today. Be the first to sweep it.'}
       </p>
     </div>
   );

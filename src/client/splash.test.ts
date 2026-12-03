@@ -30,7 +30,7 @@ describe('Splash', () => {
     vi.useFakeTimers();
     document.body.innerHTML = '<div id="root"></div>';
     await import('./splash');
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(2700);
     expect(plays[0]).toEqual(DEMO_SCRIPT[0]);
     const play = Array.from(document.querySelectorAll('button')).find((b) => /light today/i.test(b.textContent ?? ''));
     expect(play).toBeTruthy();
