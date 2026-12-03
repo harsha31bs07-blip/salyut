@@ -71,6 +71,8 @@ interface Shell {
   life: number;
   /** Flash strength 0..1 (limited for WCAG 2.3.1 and the reduce-flash setting). */
   flash: number;
+  /** Star heads have split into crossettes. */
+  crossed?: boolean;
 }
 interface Link {
   from: number;
@@ -96,6 +98,8 @@ interface Rocket {
   t0: number;
   color: string;
   done: boolean;
+  /** The gold chrysanthemum that closes a sweep. */
+  big?: boolean;
 }
 
 export interface StageHooks {
@@ -476,18 +480,20 @@ export class Stage {
   /** Shells rise off the bottom and burst over the board, then the stamp slams down. */
   private launchFinale(): void {
     const { cell: c, board: b } = this;
-    const cols = [this.theme.red, this.theme.gold, this.theme.pink, this.theme.teal, this.theme.gold];
-    const k = this.reduced ? 2 : 5;
+    const cols = [this.theme.red, this.theme.pink, this.theme.teal, this.theme.red];
+    const k = this.reduced ? 0 : 4;
     for (let i = 0; i < k; i++)
       this.rockets.push({
         x: c * b.w * ((i + 0.5) / k) + (Math.random() - 0.5) * c,
-        ty: c * b.h * (0.15 + Math.random() * 0.4),
+        ty: c * b.h * (0.2 + Math.random() * 0.35),
         t0: this.st + 60 + i * 110,
-        color: cols[i % cols.length]!,
+        color: cols[i]!,
         done: false,
       });
+    // the last shell: one big gold chrysanthemum over the middle of the board
+    this.rockets.push({ x: (c * b.w) / 2, ty: c * b.h * 0.36, t0: this.st + 60 + k * 110 + 120, color: this.theme.gold, done: false, big: true });
     this.stampLabel = this.stampText;
-    this.stampAt = this.st + k * 110 + 560;
+    this.stampAt = this.st + (k + 1) * 110 + 120 + 900;
     this.finaleUntil = this.stampAt + 500;
   }
 
@@ -495,14 +501,28 @@ export class Stage {
     this.rockets.forEach((r, ri) => {
       if (r.done || now < r.t0 + 460) return;
       r.done = true;
-      const m = this.reduced ? 12 : 46;
-      for (let i = 0; i < m; i++) {
-        const ang = (i / m) * Math.PI * 2;
-        const sp = this.cell * (3.2 + Math.random() * 1.2);
-        this.emit({
-          x: r.x, y: r.ty, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, age: 0,
-          life: 700 + Math.random() * 500, color: i % 3 ? r.color : this.theme.gold, size: 2 + Math.random() * 2.5,
-        });
+      if (r.big) {
+        // two gold rings, the inner one slower: a chrysanthemum that hangs and droops
+        const m = this.reduced ? 16 : 40;
+        for (const [ring, f] of [[0, 4.2], [1, 2.4]] as const)
+          for (let i = 0; i < m; i++) {
+            const ang = ((i + ring * 0.5) / m) * Math.PI * 2;
+            const sp = this.cell * f * (0.95 + Math.random() * 0.1);
+            this.emit({
+              x: r.x, y: r.ty, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, age: 0,
+              life: 1100 + Math.random() * 400, color: ring || i % 5 ? this.theme.gold : this.theme.cream, size: 2.2 + Math.random() * 1.6,
+            });
+          }
+      } else {
+        const m = 22;
+        for (let i = 0; i < m; i++) {
+          const ang = (i / m) * Math.PI * 2;
+          const sp = this.cell * (2.4 + Math.random() * 0.8);
+          this.emit({
+            x: r.x, y: r.ty, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, age: 0,
+            life: 600 + Math.random() * 400, color: r.color, size: 1.8 + Math.random() * 1.6,
+          });
+        }
       }
       this.shake = Math.min(1, this.shake + 0.12);
       playBurst(ri);
@@ -640,15 +660,68 @@ export class Stage {
     const c = this.cell;
     const cx = (p.x + 0.5) * c;
     const cy = (p.y + 0.5) * c;
-    const count = this.reduced ? 5 : 12 + Math.min(wi, 8);
-    const cols = [this.kindColor(p), this.theme.cream, this.kindColor(p)];
+    const col = this.kindColor(p);
+    const count = this.reduced ? 5 : 10 + Math.min(wi, 6);
+    if (p.k === 'cracker') {
+      // a ring of embers: even spacing and one speed, so it reads as a round salute
+      const s = c * (2.6 + Math.random() * 0.4);
+      const off = Math.random() * Math.PI * 2;
+      for (let i = 0; i < count; i++) {
+        const a = off + (i / count) * Math.PI * 2;
+        this.emit({
+          x: cx, y: cy, vx: Math.cos(a) * s, vy: Math.sin(a) * s - c * 0.4, age: 0,
+          life: 460 + Math.random() * 160, color: i % 4 ? col : this.theme.cream, size: 1.6 + Math.random(),
+        });
+      }
+      return;
+    }
+    if (p.k === 'star') {
+      // a few slow sparks; the crossettes come when the heads reach the ends of the arms
+      for (let i = 0; i < count / 2; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const s = c * (0.6 + Math.random() * 1.2);
+        this.emit({
+          x: cx, y: cy, vx: Math.cos(a) * s, vy: Math.sin(a) * s, age: 0,
+          life: 320 + Math.random() * 200, color: i % 2 ? col : this.theme.cream, size: 1.2 + Math.random(),
+        });
+      }
+      return;
+    }
+    // rocket: a comet tail of embers left along the axis
+    const horiz = p.k === 'row';
+    const span = (horiz ? this.board.w : this.board.h) * c;
     for (let i = 0; i < count; i++) {
+      const along = (Math.random() - 0.5) * span * 0.9;
+      const x = horiz ? Math.min(Math.max(cx + along, 0), span) : cx;
+      const y = horiz ? cy : Math.min(Math.max(cy + along, 0), span);
       const a = Math.random() * Math.PI * 2;
-      const s = c * (1.2 + Math.random() * 3.2);
+      const s = c * (0.3 + Math.random() * 0.6);
       this.emit({
-        x: cx, y: cy, vx: Math.cos(a) * s, vy: Math.sin(a) * s - c * 0.6, age: 0,
-        life: 380 + Math.random() * 380, color: cols[i % 3]!, size: 1.4 + Math.random() * 2.4,
+        x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, age: -Math.abs(along / span) * 220, life: 420 + Math.random() * 260,
+        color: i % 3 ? col : this.theme.cream, size: 1.1 + Math.random() * 1.2,
       });
+    }
+  }
+
+  /** Star heads split in four when they reach the ends of their arms. */
+  private crossette(s: Shell): void {
+    const { cell: c, board: b } = this;
+    const p = s.p;
+    const n = this.reduced ? 2 : 4;
+    for (const [dx, dy] of RAY_DIRECTIONS) {
+      const edge = dx < 0 ? p.x : dx > 0 ? b.w - 1 - p.x : dy < 0 ? p.y : b.h - 1 - p.y;
+      const reach = Math.min(3, edge);
+      if (reach <= 0) continue;
+      const hx = (p.x + 0.5 + dx * (reach + 0.45)) * c;
+      const hy = (p.y + 0.5 + dy * (reach + 0.45)) * c;
+      for (let i = 0; i < n; i++) {
+        const a = Math.PI / 4 + (i / n) * Math.PI * 2;
+        const sp = c * 1.6;
+        this.emit({
+          x: hx, y: hy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, age: 0,
+          life: 300 + Math.random() * 120, color: i % 2 ? s.color : this.theme.gold, size: 1.5,
+        });
+      }
     }
   }
 
@@ -685,6 +758,7 @@ export class Stage {
     const grav = (this.cell * 9 * dt) / 1000;
     for (const p of this.particles) {
       p.age += dt;
+      if (p.age < 0) continue;
       p.x += (p.vx * dt) / 1000;
       p.y += (p.vy * dt) / 1000;
       if (p.smoke) {
@@ -702,7 +776,13 @@ export class Stage {
     for (const p of this.particles) if (p.age < p.life) this.particles[live++] = p;
     this.particles.length = live;
     live = 0;
-    for (const s of this.shells) if (now - s.t0 < s.life) this.shells[live++] = s;
+    for (const s of this.shells) {
+      if (s.p.k === 'star' && !s.crossed && now - s.t0 >= s.life * 0.55) {
+        s.crossed = true;
+        this.crossette(s);
+      }
+      if (now - s.t0 < s.life) this.shells[live++] = s;
+    }
     this.shells.length = live;
     this.shake *= Math.pow(0.92, rdt / 16);
     if (this.shake < 0.01) this.shake = 0;
@@ -808,7 +888,7 @@ export class Stage {
     if (this.preview >= 0) {
       const p = b.pieces[this.preview]!;
       ctx.strokeStyle = this.kindColor(p);
-      ctx.globalAlpha = 0.65 + 0.25 * Math.sin(now / 120);
+      ctx.globalAlpha = this.reduced ? 0.8 : 0.65 + 0.25 * Math.sin(now / 120);
       ctx.lineWidth = 2;
       ctx.setLineDash(PREVIEW_DASH);
       for (const [x, y] of blastCells(b, p)) ctx.strokeRect(x * c + 4, y * c + 4, c - 8, c - 8);
@@ -864,9 +944,9 @@ export class Stage {
       ctx.arc(r.x, y, c * 0.09, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalCompositeOperation = this.noFlash ? 'source-over' : 'lighter';
     for (const p of this.particles) {
-      if (p.smoke) continue;
+      if (p.smoke || p.age < 0) continue;
       const pf = Math.max(0, 1 - p.age / p.life);
       ctx.globalAlpha = pf * Math.min(1, pf * 2.2);
       ctx.strokeStyle = p.color;
@@ -901,7 +981,7 @@ export class Stage {
       }
     }
 
-    if (this.stampAt > 0 && now >= this.stampAt) this.drawStamp(now - this.stampAt);
+    if (this.stampAt > 0 && now >= this.stampAt && !this.heat) this.drawStamp(now - this.stampAt);
 
     if (this.heat) this.drawHeat();
 
@@ -939,12 +1019,13 @@ export class Stage {
       const k = n / max;
       const cx = (p.x + 0.5) * c;
       const cy = (p.y + 0.5) * c;
-      ctx.globalAlpha = 0.35 + 0.55 * k;
       ctx.fillStyle = k > 0.66 ? t.red : k > 0.33 ? t.gold : t.teal;
+      ctx.strokeStyle = t.cream;
+      ctx.lineWidth = Math.max(1.5, c * 0.04);
       ctx.beginPath();
-      ctx.arc(cx, cy, c * (0.22 + 0.3 * k), 0, Math.PI * 2);
+      ctx.arc(cx, cy, c * (0.26 + 0.2 * k), 0, Math.PI * 2);
       ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.stroke();
       ctx.fillStyle = t.ink;
       ctx.fillText(`${Math.round((n / total) * 100)}%`, cx, cy);
     }
@@ -990,7 +1071,7 @@ export class Stage {
     const ease = 1 - (1 - Math.min(1, k * 1.6)) ** 3;
     ctx.lineCap = 'round';
     if (p.k === 'cracker') {
-      const f0 = Math.max(0, 1 - k * 2.6);
+      const f0 = this.noFlash ? 0 : Math.max(0, 1 - k * 2.6);
       const flash = f0 * f0 * (3 - 2 * f0) * s.flash;
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, c * 1.4);
       g.addColorStop(0, `rgba(255,236,150,${0.95 * flash})`);
@@ -998,11 +1079,13 @@ export class Stage {
       g.addColorStop(0.45, s.color);
       g.addColorStop(0.7, 'rgba(255,255,255,0)');
       g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.globalAlpha = flash * 0.75;
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(cx, cy, c * 1.4, 0, Math.PI * 2);
-      ctx.fill();
+      if (flash > 0) {
+        ctx.globalAlpha = flash * 0.75;
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(cx, cy, c * 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.globalAlpha = Math.max(0, 1 - k) * 0.9;
       ctx.strokeStyle = s.color;
       ctx.lineWidth = 2.2 * (1 - k) ** 2 + 0.3;
@@ -1043,7 +1126,7 @@ export class Stage {
       ctx.arc(hx, hy, c * 0.1, 0, Math.PI * 2);
       ctx.fill();
     }
-    const core = Math.max(0, 1 - k * 3);
+    const core = this.noFlash ? 0 : Math.max(0, 1 - k * 3);
     ctx.globalAlpha = core * 0.8;
     ctx.fillStyle = s.color;
     ctx.beginPath();
