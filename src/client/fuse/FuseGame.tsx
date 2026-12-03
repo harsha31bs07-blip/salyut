@@ -7,6 +7,7 @@ import { isMuted, setMuted, unlockAudio } from './audio';
 import { unlockHaptics } from './haptics';
 import { getPrefs, setPref, type Prefs } from './prefs';
 import { Stage, type MatchResult } from './stage';
+import { PieceGuide } from './PieceGuide';
 import './fuse.css';
 
 export interface FuseGameProps {
@@ -123,7 +124,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
     : board.sparks === 2
       ? armed === 1
         ? 'Now pick the second piece.'
-        : 'Two sparks today: pick two pieces to light together.'
+        : 'Pick two pieces to light together.'
       : 'Tap a piece to light it. Hold to see its blast.';
 
   const share = done
@@ -190,6 +191,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
       )}
       <canvas ref={canvas} className="fuse-canvas" />
       {saveFailed ? <p className="fuse-msg" role="status">Couldn't save this match. Reload to continue.</p> : !done && <p className="fuse-msg">{msg || hint}</p>}
+      {!done && !saveFailed && <PieceGuide />}
       {(done || practice) && (
         <section className="fuse-result">
           {done && (

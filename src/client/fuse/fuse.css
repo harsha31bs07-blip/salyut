@@ -85,6 +85,16 @@
 
 .fuse-canvas { box-sizing: content-box; display: block; margin: 0 auto; touch-action: none; border: 1px solid var(--border-strong); border-radius: var(--radius-board); background: var(--board); }
 .fuse-msg { min-height: 24px; margin: var(--space-2) 0 0; text-align: center; font-weight: 700; }
+.fuse-guide { margin: var(--space-2) auto 0; max-width: 360px; font-size: 14px; color: var(--ink); }
+.fuse-guide summary { min-height: 44px; display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--muted); cursor: pointer; }
+.fuse-guide summary::-webkit-details-marker { display: none; }
+.fuse-guide summary { list-style: none; gap: var(--space-1); }
+.fuse-guide summary::after { content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg); }
+.fuse-guide[open] summary::after { transform: translateY(2px) rotate(-135deg); }
+.fuse-guide ul { margin: 0; padding: var(--space-3); list-style: none; display: grid; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.fuse-guide li { display: flex; align-items: center; gap: var(--space-3); }
+.fuse-guide-grid { flex: none; width: 42px; height: 42px; }
+.fuse-guide p { margin: var(--space-2) 0 0; text-align: center; color: var(--muted); }
 .fuse :where(button.fuse-play, button.alt) {
   min-height: 44px;
   padding: var(--space-2) var(--space-4);
