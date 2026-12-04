@@ -1,5 +1,13 @@
 // Today's crowd stats under the result: how many finished, and on which match they swept.
+import { useState } from 'react';
 import type { DayStats } from '../../shared/api';
+
+/** A round snoovatar, or nothing when there is no URL or it fails to load. */
+export function Avatar({ src, size = 24 }: { src: string | null | undefined; size?: number }) {
+  const [broken, setBroken] = useState(false);
+  if (!src || broken) return null;
+  return <img className="fuse-avatar" src={src} alt="" width={size} height={size} onError={() => setBroken(true)} />;
+}
 
 export function Stats({ stats, mine }: { stats: DayStats; mine: number | null }) {
   const total = stats.hist.reduce((a, b) => a + b, 0) || 1;
@@ -9,7 +17,7 @@ export function Stats({ stats, mine }: { stats: DayStats; mine: number | null })
     <div className="fuse-stats">
       <p>
         {stats.players + stats.anon} finished today
-        {stats.firstSweeper && <> · first sweep by u/{stats.firstSweeper}</>}
+        {stats.firstSweeper && <> · first sweep by <Avatar src={stats.firstAvatar} size={20} />u/{stats.firstSweeper}</>}
       </p>
       {rows.map((i) => (
         <div key={i} className={mine === i ? 'fuse-hist mine' : 'fuse-hist'}>

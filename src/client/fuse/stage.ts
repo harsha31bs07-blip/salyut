@@ -117,7 +117,29 @@ export interface StageHooks {
   onReady(): void;
 }
 
+/** Inner board margin, in cells. */
+const MARGIN = 0.12;
+
 export class Stage {
+  /** Render a piece's unlit sticker art for the guide. */
+  static pieceIcon(kind: 'cracker' | 'star' | 'row' | 'col', px: number): string {
+    const stage = Object.create(Stage.prototype) as Stage;
+    stage.cell = px / 1.2;
+    stage.dpr = Math.min(2, window.devicePixelRatio || 1);
+    stage.theme = matchMedia('(prefers-color-scheme: dark)').matches ? DARK : LIGHT;
+    const ctx = stage.spriteContext(px);
+    const color = kind === 'cracker' ? stage.theme.red
+      : kind === 'star' ? stage.theme.star
+        : kind === 'row' ? stage.theme.row : stage.theme.col;
+    if (kind === 'cracker') stage.artCracker(ctx, color, false);
+    else if (kind === 'star') stage.artStar(ctx, color, false);
+    else {
+      if (kind === 'col') ctx.rotate(Math.PI / 2);
+      stage.artRocket(ctx, color, false);
+    }
+    return ctx.canvas.toDataURL('image/png');
+  }
+
   private ctx: CanvasRenderingContext2D;
   private cell = 48;
   private dpr = 1;
@@ -130,6 +152,9 @@ export class Stage {
   private dots = document.createElement('canvas');
   private dotPad = 0;
   private pieceSprites = new Map<Piece['k'], HTMLCanvasElement[]>();
+  /** Inner margin around the grid, CSS px, and the canvas CSS width including it. */
+  private margin = 0;
+  private cssWidth = 0;
   private spark!: HTMLCanvasElement;
   private rocketCap!: HTMLCanvasElement;
   private at: Int16Array;
@@ -247,16 +272,22 @@ export class Stage {
 
   /** Fit the canvas to a CSS width. */
   resize(width: number): void {
-    const cell = Math.floor(width / this.board.w);
+    // An inner margin of MARGIN cells keeps edge pieces, their ink shadow and the armed ring inside the frame.
+    const cell = Math.floor(width / (this.board.w + 2 * MARGIN));
     if (cell < 1) return;
-    const w = cell * this.board.w;
-    const h = cell * this.board.h;
+    const m = Math.round(cell * MARGIN);
+    const bw = cell * this.board.w;
+    const bh = cell * this.board.h;
+    const w = bw + 2 * m;
+    const h = bh + 2 * m;
     this.deviceDpr = window.devicePixelRatio || 1;
     const dpr = Math.min(2, this.deviceDpr, Math.sqrt(1_200_000 / (w * h)));
     const theme = this.scheme.matches ? DARK : LIGHT;
     const sameSize = this.pieceSprites.size && cell === this.cell && dpr === this.dpr;
     if (sameSize && theme === this.theme) return;
     this.cell = cell;
+    this.margin = m;
+    this.cssWidth = w;
     this.dpr = dpr;
     this.theme = theme;
     this.canvas.style.width = `${w}px`;
@@ -266,8 +297,8 @@ export class Stage {
     this.canvas.width = pw;
     this.canvas.height = ph;
     if (!sameSize) {
-      this.scorch.width = pw;
-      this.scorch.height = ph;
+      this.scorch.width = Math.round(bw * dpr);
+      this.scorch.height = Math.round(bh * dpr);
       this.hasScorch = false;
     }
     this.sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -315,8 +346,9 @@ export class Stage {
 
   private cellAt(ev: PointerEvent): number {
     const r = this.canvas.getBoundingClientRect();
-    const x = Math.floor(((ev.clientX - r.left) / r.width) * this.board.w);
-    const y = Math.floor(((ev.clientY - r.top) / r.height) * this.board.h);
+    const k = r.width / this.cssWidth; // CSS scale of the canvas, if any
+    const x = Math.floor((ev.clientX - r.left - this.margin * k) / (this.cell * k));
+    const y = Math.floor((ev.clientY - r.top - this.margin * k) / (this.cell * k));
     if (x < 0 || y < 0 || x >= this.board.w || y >= this.board.h) return -1;
     return this.at[y * this.board.w + x]!;
   }
@@ -766,7 +798,7 @@ export class Stage {
       this.redraw = true;
     }
     if ((window.devicePixelRatio || 1) !== this.deviceDpr || (this.scheme.matches ? DARK : LIGHT) !== this.theme) {
-      this.resize(this.cell * this.board.w);
+      this.resize(this.cssWidth);
     }
     const rdt = Math.min(48, real - (this.last || real));
     this.last = real;
@@ -863,7 +895,7 @@ export class Stage {
     const H = c * b.h;
     ctx.resetTransform();
     ctx.drawImage(this.sky, 0, 0);
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, this.margin * this.dpr, this.margin * this.dpr);
     ctx.save();
     if (this.zoom > 1.001) {
       const fx = this.focus[0] * c;

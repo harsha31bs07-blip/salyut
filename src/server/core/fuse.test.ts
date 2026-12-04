@@ -1,11 +1,11 @@
-import { expect, vi } from 'vitest';
+import { describe, expect, vi } from 'vitest';
 import { context, reddit, redis, runWithContext, type Comment } from '@devvit/web/server';
 import { test } from '../test';
 import { appRouter } from '../trpc';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import { bumpStreak, dailyGet, dayFor, dayStats, myDay, playMatch, PlayError, postDate, shareScore, today, type Day } from './fuse';
+import { bumpStreak, dailyGet, dayFor, dayStats, flairText, myDay, playMatch, PlayError, postDate, recap, setStreakFlair, shareScore, today, type Day } from './fuse';
 import { createDailyPost, postTitle } from './post';
 
 const one = dayFor('2026-12-01')!; // sparks 1
@@ -118,6 +118,45 @@ test('streak: next day +1, gap resets, older puzzle and same day leave it', asyn
   expect(await bumpStreak('t2_s', addDays(d, 3))).toEqual({ cur: 1, best: 2 });
 });
 
+test('recap has no yesterday before the pack or before anyone finished', async () => {
+  expect(await recap(one, user(1))).toEqual({ yesterday: null, streak: null });
+  expect(await recap(dayFor(addDays(one.date, 1))!, user(1))).toEqual({ yesterday: null, streak: null });
+});
+
+test('recap reports yesterday’s finishers and first sweep without counting a play', async () => {
+  const who = user(1);
+  const day = dayFor(addDays(one.date, 1))!;
+  const avatar = 'https://i.redd.it/snoovatar/avatars/x.png';
+  vi.spyOn(reddit, 'getSnoovatarUrl').mockResolvedValue(avatar);
+  await dailyGet(one, who);
+  await playMatch(one, who, 1, sweep(one));
+  for (let no = 1; no <= 3; no++) await playMatch(one, user(2), no, miss(one));
+
+  expect(await recap(day, who)).toEqual({
+    yesterday: { number: one.number, players: 2, sweptPct: 50, firstSweeper: who.username, firstAvatar: avatar },
+    streak: { cur: 1, best: 1 },
+  });
+  expect(Number(await redis.get(`plays:${one.date}`))).toBe(1);
+  expect(await redis.get(`plays:${day.date}`)).toBeFalsy();
+
+  await playMatch(one, { userId: undefined, username: null }, 1, sweep(one));
+  await redis.set(`postdate:${postId}`, day.date);
+  await runWithContext({ ...context, postId, userId: undefined }, async () => {
+    expect(await appRouter.createCaller({}).stats.recap()).toMatchObject({
+      yesterday: { number: one.number, players: 3, sweptPct: 33 },
+      streak: null,
+    });
+  });
+});
+
+test('recap only shows a streak last updated today or yesterday', async () => {
+  const who = user(1);
+  await bumpStreak(who.userId, one.date);
+  expect((await recap(one, who)).streak).toEqual({ cur: 1, best: 1 });
+  expect((await recap(dayFor(addDays(one.date, 1))!, who)).streak).toEqual({ cur: 1, best: 1 });
+  expect((await recap(dayFor(addDays(one.date, 2))!, who)).streak).toBeNull();
+});
+
 test('post date: mapped posts use their date, others play today', async () => {
   await redis.set('postdate:t3_x', '2026-12-05');
   expect(await postDate('t3_x')).toBe('2026-12-05');
@@ -156,6 +195,17 @@ test('daily post: one per date, mapped both ways', async () => {
   expect(submit).toHaveBeenCalledExactlyOnceWith({ id: a, text: 'Share your Salyut results here 👇', runAs: 'APP' });
   expect(distinguish).toHaveBeenCalledExactlyOnceWith(true);
   await expect(createDailyPost('2020-01-01')).rejects.toThrow();
+});
+
+test('daily post opens the score thread with yesterday’s recap', async () => {
+  const { submit } = mockScoreThread();
+  await playMatch(one, user(1), 1, sweep(one));
+  const id = await createDailyPost(addDays(one.date, 1));
+  expect(submit).toHaveBeenCalledExactlyOnceWith({
+    id,
+    text: "Share your Salyut results here 👇\n\nYesterday's Salyut #1: 1 played, 100% swept, first sweep by u/u1.",
+    runAs: 'APP',
+  });
 });
 
 test('score share previews the saved result and posts it once as a reply to the sticky', async () => {
@@ -219,12 +269,15 @@ test('concurrent shares create one sticky and one reply per player', async () =>
   expect(distinguish).toHaveBeenCalledExactlyOnceWith(true);
 });
 
-test('share reuses the existing app sticky on a Redis cache miss', async () => {
+test.each([
+  'Share your Salyut results here 👇',
+  "Share your Salyut results here 👇\n\nYesterday's Salyut #1: 1 played, 100% swept, first sweep by u/u1.",
+])('share reuses the app sticky on a Redis cache miss: %s', async (body) => {
   const { distinguish, submit } = mockScoreThread([{
     id: 't1_existing',
     parentId: postId,
     authorName: context.appName,
-    body: 'Share your Salyut results here 👇',
+    body,
     stickied: true,
   }]);
   const who = user(1);
@@ -274,4 +327,51 @@ test('myDay: null before a match, then the own matches and result, never countin
   expect(await myDay(one, who)).toMatchObject({ sweptOn: 2, streak: { cur: 1 } });
   expect(JSON.stringify(await myDay(one, who))).not.toContain('sweeps');
   expect(await redis.get('plays:2026-12-01')).toBeFalsy();
+});
+
+describe('streak flair', () => {
+  const setup = (current: string | undefined) => {
+    vi.spyOn(reddit, 'getSubredditByName').mockResolvedValue({
+      getUserFlair: async () => ({ users: current === undefined ? [] : [{ user: 'u1', flairText: current }] }),
+    } as unknown as Awaited<ReturnType<typeof reddit.getSubredditByName>>);
+    return vi.spyOn(reddit, 'setUserFlair').mockResolvedValue(undefined);
+  };
+  const streak = { cur: 4, best: 6 };
+
+  test('sets an empty flair', async () => {
+    const set = setup(undefined);
+    await runWithContext({ subredditName: 'salyut_dev' } as never, async () => {
+      expect(await setStreakFlair('u1', streak)).toBe(flairText(streak));
+    });
+    expect(set).toHaveBeenCalledWith(expect.objectContaining({ subredditName: 'salyut_dev', username: 'u1', text: '🎆 Salyut · 4-day streak' }));
+  });
+
+  test('updates our own flair but never replaces one the user or mods chose', async () => {
+    let set = setup('🎆 Salyut · 3-day streak');
+    await runWithContext({ subredditName: 'salyut_dev' } as never, async () => {
+      expect(await setStreakFlair('u1', streak)).toBe(flairText(streak));
+    });
+    expect(set).toHaveBeenCalledTimes(1);
+    vi.restoreAllMocks();
+    set = setup('Verified chef');
+    await runWithContext({ subredditName: 'salyut_dev' } as never, async () => {
+      expect(await setStreakFlair('u1', streak)).toBeNull();
+    });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  test('a failing flair call never breaks the play', async () => {
+    vi.spyOn(reddit, 'getSubredditByName').mockRejectedValue(new Error('no flair scope'));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await runWithContext({ subredditName: 'salyut_dev' } as never, async () => {
+      expect(await setStreakFlair('u1', streak)).toBeNull();
+    });
+  });
+});
+
+test('first sweeper keeps a snoovatar for the stats', async () => {
+  vi.spyOn(reddit, 'getSnoovatarUrl').mockResolvedValue('https://i.redd.it/snoovatar/avatars/x.png');
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  await playMatch(one, user(7), 1, sweep(one));
+  expect(await dayStats(one)).toMatchObject({ firstSweeper: 'u7', firstAvatar: 'https://i.redd.it/snoovatar/avatars/x.png' });
 });

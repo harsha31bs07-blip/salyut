@@ -14,6 +14,17 @@ export interface Streak {
   best: number;
 }
 
+export interface Recap {
+  yesterday: {
+    number: number;
+    players: number;
+    sweptPct: number;
+    firstSweeper: string | null;
+    firstAvatar: string | null;
+  } | null;
+  streak: Streak | null;
+}
+
 export interface DailyGet {
   date: string;
   number: number;
@@ -26,6 +37,8 @@ export interface DailyGet {
   /** Set once the day is over for the caller: match that swept (1..3), or 0. */
   sweptOn: number | null;
   streak: Streak | null;
+  /** The caller's snoovatar URL, if they have one. */
+  avatar: string | null;
 }
 
 /** What the splash shows a returning player: their own day, read without counting a play. */
@@ -47,6 +60,8 @@ export interface MatchPlay {
   /** This match was the first sweep of the day on the whole subreddit. */
   firstSweeper: boolean;
   streak: Streak | null;
+  /** User flair text set on this subreddit when this match ended the day (null if not set). */
+  flair: string | null;
 }
 
 export interface DayStats {
@@ -61,4 +76,6 @@ export interface DayStats {
   /** Per piece: how many players lit it on their first match. */
   taps: number[];
   firstSweeper: string | null;
+  /** Snoovatar URL of the first sweeper, if they have one. */
+  firstAvatar: string | null;
 }

@@ -24,6 +24,14 @@ On Saturdays and Sundays you get **two sparks**: pick two pieces and they light 
 After the game you see how the subreddit did today, where people lit first, your streak, and a practice mode to find
 the sweep yourself.
 
+## Playing together
+
+- **Streak flair:** finishing the daily sets your user flair in the subreddit to "🎆 Salyut · N-day streak". Salyut
+  only replaces an empty flair or its own; a flair you or the moderators chose is never touched.
+- **Snoovatars:** the first person to sweep each day is shown with their snoovatar on the post and on the result.
+- **Yesterday's recap:** before you play, the post shows yesterday's board number, how many played, how many swept and
+  who swept first, plus your current streak. Each day's pinned score thread opens with the same recap.
+
 ## Sharing your result
 
 - **Copy result** copies a short, spoiler-free grid.
@@ -44,10 +52,13 @@ Sharing is optional. It never affects your game.
 Salyut stores only what the game needs, in the app's own Reddit-hosted storage:
 
 - your Reddit user ID with your matches, result and streak for each day;
-- the username of the first person to sweep each day, shown on that day's post ("first sweep by u/...");
+- the username of the first person to sweep each day, shown on that day's post ("first sweep by u/..."), with a link
+  to their public snoovatar image;
+- a link to your own public snoovatar image, cached for at most a day so the game does not ask Reddit on every load;
 - counts across all players (how many finished, on which match, where people lit first).
 
-All of these are deleted automatically within 30 days. Nothing is sent outside Reddit, and nothing is sold or shared.
+The streak flair is an ordinary Reddit user flair: you or the moderators can change it at any time, and Salyut
+then leaves it alone (an empty flair is filled again the next time you finish). All of the stored data above is deleted automatically within 30 days. Nothing is sent outside Reddit, and nothing is sold or shared.
 Sound, reduce motion and reduce flashing settings are saved only in your browser.
 
 ## Accessibility

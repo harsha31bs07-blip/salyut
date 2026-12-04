@@ -5,7 +5,7 @@ import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
 import { FuseGame } from './fuse/FuseGame';
-import { Stats } from './fuse/Stats';
+import { Avatar, Stats } from './fuse/Stats';
 import { GAME_NAME, type DailyGet, type DayStats, type MatchPlay } from '../shared/api';
 
 const fmtDate = (date: string) =>
@@ -94,9 +94,11 @@ export const App = () => {
     >
       {streak && (
         <p className="fuse-streak">
+          <Avatar src={day.avatar} />
           Streak {streak.cur} · best {streak.best}
         </p>
       )}
+      {last?.flair && <p className="fuse-flair">Your flair here is now “{last.flair}”.</p>}
       {stats && <Stats stats={stats} mine={sweptOn} />}
       {last?.firstSweeper && <p className="fuse-first">First sweep of the day. That was you.</p>}
       {day.signedIn && sweptOn != null && (

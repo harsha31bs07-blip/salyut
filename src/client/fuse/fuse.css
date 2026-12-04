@@ -94,6 +94,7 @@
 .fuse-guide ul { margin: 0; padding: var(--space-3); list-style: none; display: grid; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
 .fuse-guide li { display: flex; align-items: center; gap: var(--space-3); }
 .fuse-guide-grid { flex: none; width: 42px; height: 42px; }
+.fuse-guide-icon { flex: none; width: 28px; height: 28px; }
 .fuse-guide p { margin: var(--space-2) 0 0; text-align: center; color: var(--muted); }
 .fuse :where(button.fuse-play, button.alt) {
   min-height: 44px;
@@ -145,6 +146,8 @@
 .fuse-copy-status.failed { color: var(--miss); }
 .fuse-streak, .fuse-first { margin: 0; font-weight: 700; }
 .fuse-first { color: var(--teal); }
+.fuse-flair { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.fuse-avatar { display: inline-block; vertical-align: -0.3em; margin-right: 4px; border-radius: 50%; object-fit: cover; object-position: top; background: rgba(107, 89, 78, 0.15); }
 .fuse-stats { box-sizing: border-box; width: 100%; max-width: 320px; font-size: 14px; text-align: left; }
 .fuse-stats p { text-align: center; margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 .fuse-hist { display: grid; grid-template-columns: 96px minmax(0, 1fr) 40px; align-items: center; gap: var(--space-1); margin: var(--space-1) 0; }

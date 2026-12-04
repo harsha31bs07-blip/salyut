@@ -38,7 +38,7 @@ export async function createDailyPost(date: string): Promise<string> {
         await redis.del(key);
         throw e;
       }
-      await scoreSticky(postId).catch((e: unknown) => console.error('Fuse score thread not created', e));
+      await scoreSticky(postId, day).catch((e: unknown) => console.error('Fuse score thread not created', e));
       return postId;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));

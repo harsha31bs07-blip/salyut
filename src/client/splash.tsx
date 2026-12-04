@@ -5,9 +5,10 @@ import { requestExpandedMode } from '@devvit/web/client';
 import { StrictMode, useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
-import { GAME_NAME, MATCHES, type DayStats, type MyDay } from '../shared/api';
+import { GAME_NAME, MATCHES, type DayStats, type MyDay, type Recap } from '../shared/api';
 import { Stage } from './fuse/stage';
 import { DEMO_BOARD, DEMO_SCRIPT } from './fuse/demo';
+import { Avatar } from './fuse/Stats';
 
 /** Pauses in the loop (ms). The feed mostly shows the full board at rest (a still that reads at a glance);
  *  a cascade plays now and then, and the swept board is held only briefly. */
@@ -46,7 +47,7 @@ function useDemo(box: RefObject<HTMLDivElement | null>, canvas: RefObject<HTMLCa
     });
     const fit = () => {
       const b = box.current!;
-      const byH = ((b.clientHeight - 2) / board.h) * board.w;
+      const byH = ((b.clientHeight - 2) / (board.h + 0.24)) * (board.w + 0.24); // 0.24 = both MARGINs in stage.ts
       s.resize(Math.max(70, Math.min(b.clientWidth - 2, 260, byH)));
     };
     fit();
@@ -85,6 +86,7 @@ function useNextBoard(): string {
 export const Splash = () => {
   const [stats, setStats] = useState<DayStats | null>(null);
   const [mine, setMine] = useState<MyDay | null>(null);
+  const [recap, setRecap] = useState<Recap | null>(null);
   const slot = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const nextBoard = useNextBoard();
@@ -98,6 +100,10 @@ export const Splash = () => {
       .query()
       .then(setMine)
       .catch(() => undefined);
+    Promise.resolve()
+      .then(() => trpc.stats.recap.query())
+      .then(setRecap)
+      .catch(() => undefined);
   }, []);
   const done = stats ? stats.players + stats.anon : 0;
   const swept = stats ? stats.hist[1] + stats.hist[2] + stats.hist[3] : 0;
@@ -105,7 +111,16 @@ export const Splash = () => {
   const n = mine?.board.pieces.length ?? 1;
   const best = mine ? Math.max(...mine.matches.map((m) => m.count)) : 0;
   const finished = mine?.sweptOn != null;
+  /** An older day's post: no countdown, no "today". */
+  const past = mine != null && mine.date !== new Date().toISOString().slice(0, 10);
   const live = stats && done > 0 ? `${done} played · ${swept} swept` : '';
+  const { yesterday, streak } = recap ?? {};
+  const yesterdayLine = yesterday && (
+    <p className="fuse-live">
+      Yesterday #{yesterday.number}: {yesterday.players} played · {yesterday.sweptPct}% swept
+      {yesterday.firstSweeper && <> · first: <Avatar src={yesterday.firstAvatar} size={18} />u/{yesterday.firstSweeper}</>}
+    </p>
+  );
   if (mine)
     return (
       <div className="fuse fuse-splash">
@@ -114,25 +129,26 @@ export const Splash = () => {
           {mine.sweptOn ? `Swept on match ${mine.sweptOn}` : finished ? `No sweep · best ${best}/${n}` : `Match ${mine.matches.length} lit ${mine.matches.at(-1)!.count}/${n}`}
         </p>
         <p className="fuse-rule">
-          {finished ? (mine.streak ? `Streak ${mine.streak.cur} · best ${mine.streak.best}` : "Your print of today's board") : `${MATCHES - mine.matches.length} ${MATCHES - mine.matches.length === 1 ? 'match' : 'matches'} left`}
+          {finished ? (mine.streak ? `Streak ${mine.streak.cur} · best ${mine.streak.best}` : past ? 'Your print of this board' : "Your print of today's board") : `${MATCHES - mine.matches.length} ${MATCHES - mine.matches.length === 1 ? 'match' : 'matches'} left`}
         </p>
         <div className="fuse-demo" ref={slot} onClick={open} aria-hidden="true">
           <canvas ref={canvas} className="fuse-canvas" />
         </div>
         <button className="fuse-play" onClick={open}>
-          {finished ? "See today's results" : `Light match ${mine.matches.length + 1}`}
+          {finished ? (past ? 'See the results' : "See today's results") : `Light match ${mine.matches.length + 1}`}
         </button>
         <p className="fuse-live">
-          {finished ? `Next board in ${nextBoard}` : live || 'Your board is waiting.'}
-          {finished && live && <> · {live}</>}
+          {finished && past ? live || 'Played' : finished ? `Next board in ${nextBoard}` : live || 'Your board is waiting.'}
+          {finished && !past && live && <> · {live}</>}
         </p>
+        {finished && yesterdayLine}
       </div>
     );
   return (
     <div className="fuse fuse-splash">
       <h1>{GAME_NAME}</h1>
       <p className="fuse-tag fuse-tagline">One match. Make it count.</p>
-      <p className="fuse-rule">Light one piece. Clear the board.</p>
+      <p className="fuse-rule">{streak ? `Streak ${streak.cur} · light today to keep it` : 'Light one piece. Clear the board.'}</p>
       <div className="fuse-demo" ref={slot} onClick={open} aria-hidden="true">
         <canvas ref={canvas} className="fuse-canvas" />
       </div>
@@ -140,8 +156,14 @@ export const Splash = () => {
         Light today's board
       </button>
       <p className="fuse-live">
-        {stats && done > 0 ? `${done} played · ${swept} swept${stats.firstSweeper ? ` · first: u/${stats.firstSweeper}` : ''}` : 'New board today. Be the first to sweep it.'}
+        {stats && done > 0 ? (
+          <>
+            {done} played · {swept} swept
+            {stats.firstSweeper && <> · first: <Avatar src={stats.firstAvatar} size={18} />u/{stats.firstSweeper}</>}
+          </>
+        ) : 'New board today. Be the first to sweep it.'}
       </p>
+      {yesterdayLine}
     </div>
   );
 };

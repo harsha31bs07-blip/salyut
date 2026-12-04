@@ -3,7 +3,7 @@ import { context, reddit } from '@devvit/web/server';
 import { z } from 'zod';
 import { transformer } from '../shared/transformer';
 import type { Context } from './context';
-import { dailyGet, dayFor, dayStats, myDay, playMatch, PlayError, postDate, scoreComment, shareScore, type Day, type Who } from './core/fuse';
+import { dailyGet, dayFor, dayStats, myDay, playMatch, PlayError, postDate, recap, scoreComment, shareScore, type Day, type Who } from './core/fuse';
 
 const t = initTRPC.context<Context>().create({ transformer });
 
@@ -57,6 +57,7 @@ export const appRouter = t.router({
     get: publicProcedure.query(async () => dayStats(await postDay())),
     /** The caller's own day, for the splash (no play counted). */
     mine: publicProcedure.query(async () => myDay(await postDay(), await who())),
+    recap: publicProcedure.query(async () => recap(await postDay(), await who())),
   }),
   comment: t.router({
     preview: publicProcedure.query(() => scoreAction(scoreComment)),

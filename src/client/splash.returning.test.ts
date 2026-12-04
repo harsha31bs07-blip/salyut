@@ -30,6 +30,7 @@ describe('Splash for a returning player', () => {
     mine = { date: '2026-12-01', board: DEMO_BOARD, matches: [{ starts: [3], count: 5 }, { starts: [10], count: DEMO_BOARD.pieces.length }], sweptOn: 2, streak: { cur: 4, best: 6 } };
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
     vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-01T15:00:00Z'));
     document.body.innerHTML = '<div id="root"></div>';
     await import('./splash');
     await vi.advanceTimersByTimeAsync(3000);
@@ -42,5 +43,4 @@ describe('Splash for a returning player', () => {
     expect(Array.from(document.querySelectorAll('button')).some((b) => /today's results/.test(b.textContent ?? ''))).toBe(true);
     vi.useRealTimers();
   });
-
 });

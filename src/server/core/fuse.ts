@@ -3,7 +3,7 @@ import { context, reddit, redis, type Comment } from '@devvit/web/server';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import type { DailyGet, DayStats, MatchPlay, MyDay, PlayedMatch, Streak } from '../../shared/api';
+import type { DailyGet, DayStats, MatchPlay, MyDay, PlayedMatch, Recap, Streak } from '../../shared/api';
 import { GAME_NAME, MATCHES } from '../../shared/api';
 import { summary, toResult } from '../../shared/fuse/result';
 
@@ -49,6 +49,7 @@ const k = {
   hist: (d: string) => `hist:${d}`,
   taps: (d: string) => `taps:${d}`,
   first: (d: string) => `first:${d}`,
+  avatar: (u: string) => `avatar:${u}`,
   streak: (u: string) => `streak:${u}`,
 };
 
@@ -59,8 +60,9 @@ async function myMatches(date: string, userId: string): Promise<PlayedMatch[]> {
   return out;
 }
 
-async function getStreak(userId: string): Promise<Streak | null> {
+async function getStreak(userId: string, date?: string): Promise<Streak | null> {
   const s = await redis.hGetAll(k.streak(userId));
+  if (date && s.last !== date && s.last !== addDays(date, -1)) return null;
   return s.cur ? { cur: Number(s.cur), best: Number(s.best) } : null;
 }
 
@@ -68,13 +70,14 @@ export async function dailyGet(day: Day, who: Who): Promise<DailyGet> {
   await redis.incrBy(k.plays(day.date), 1);
   await redis.expire(k.plays(day.date), RETENTION_SECONDS);
   const base = { ...day, signedIn: !!who.userId, username: who.username };
-  if (!who.userId) return { ...base, matches: [], sweptOn: null, streak: null };
-  const [matches, done, streak] = await Promise.all([
+  if (!who.userId) return { ...base, matches: [], sweptOn: null, streak: null, avatar: null };
+  const [matches, done, streak, avatar] = await Promise.all([
     myMatches(day.date, who.userId),
     redis.hGet(k.done(day.date), who.userId),
     getStreak(who.userId),
+    who.username ? avatarOf(who.userId, who.username) : null,
   ]);
-  return { ...base, matches, sweptOn: done == null ? null : Number(done), streak };
+  return { ...base, matches, sweptOn: done == null ? null : Number(done), streak, avatar };
 }
 
 /** The caller's own day for the splash. Unlike dailyGet it does not count a play. Null before the first match. */
@@ -109,6 +112,7 @@ export async function playMatch(day: Day, who: Who, no: number, starts: number[]
     sweptOn,
     firstSweeper,
     streak,
+    flair: null,
   });
 
   if (!who.userId) {
@@ -148,8 +152,56 @@ export async function playMatch(day: Day, who: Who, no: number, starts: number[]
   await redis.hIncrBy(k.hist(day.date), String(sweptOn), 1);
   await redis.expire(k.hist(day.date), RETENTION_SECONDS);
   const firstSweeper = swept && (await redis.hSetNX(k.first(day.date), 'name', who.username ?? 'someone')) === 1;
-  if (firstSweeper) await redis.expire(k.first(day.date), RETENTION_SECONDS);
-  return result(sweptOn, firstSweeper, await bumpStreak(uid, day.date));
+  if (firstSweeper) {
+    const avatar = who.username ? await avatarOf(uid, who.username) : null;
+    if (avatar) await redis.hSet(k.first(day.date), { avatar });
+    await redis.expire(k.first(day.date), RETENTION_SECONDS);
+  }
+  const streak = await bumpStreak(uid, day.date);
+  const flair = who.username ? await setStreakFlair(who.username, streak) : null;
+  return { ...result(sweptOn, firstSweeper, streak), flair };
+}
+
+/** The user's snoovatar URL, cached a day. Null when they have none or Reddit does not answer. */
+export async function avatarOf(userId: string, username: string): Promise<string | null> {
+  const key = k.avatar(userId);
+  const cached = await redis.get(key);
+  if (cached !== undefined) return cached || null;
+  let url: string | undefined;
+  try {
+    url = await reddit.getSnoovatarUrl(username);
+  } catch (e) {
+    // No snoovatar answers 404: remember that for an hour instead of asking on every load.
+    console.error('snoovatar not read', e);
+    await redis.set(key, '', { expiration: new Date(Date.now() + 60 * 60 * 1000) });
+    return null;
+  }
+  await redis.set(key, url ?? '', { expiration: new Date(Date.now() + 24 * 60 * 60 * 1000) });
+  return url ?? null;
+}
+
+export const FLAIR_PREFIX = `🎆 ${GAME_NAME}`;
+export const flairText = (s: Streak): string => `${FLAIR_PREFIX} · ${s.cur}-day streak`;
+
+/**
+ * Sets the player's user flair to their streak on this subreddit. Never replaces a flair the player
+ * or the mods chose: only an empty flair or our own is overwritten. Best effort: returns null on any failure.
+ */
+export async function setStreakFlair(username: string, streak: Streak): Promise<string | null> {
+  const text = flairText(streak);
+  try {
+    const subredditName = context.subredditName;
+    if (!subredditName) return null;
+    const sub = await reddit.getSubredditByName(subredditName);
+    const { users } = await sub.getUserFlair({ usernames: [username] });
+    const now = users[0]?.flairText ?? '';
+    if (now && !now.startsWith(FLAIR_PREFIX)) return null;
+    if (now !== text) await reddit.setUserFlair({ subredditName, username, text, backgroundColor: '#b5432f', textColor: 'light' });
+    return text;
+  } catch (e) {
+    console.error('streak flair not set', e);
+    return null;
+  }
 }
 
 /**
@@ -216,12 +268,12 @@ async function commentOnce(key: string, create: () => Promise<Comment['id']>): P
 
 const STICKY_TEXT = 'Share your Salyut results here 👇';
 
-export function scoreSticky(postId: `t3_${string}`): Promise<Comment['id']> {
+export function scoreSticky(postId: `t3_${string}`, day?: Day): Promise<Comment['id']> {
   return commentOnce(`sticky:${postId}`, async () => {
     // Recover the app's thread after the cache expires or a failed distinguish.
     const comments = await reddit.getComments({ postId, depth: 1 }).get(25);
-    const existing = comments.find((c) => c.parentId === postId && c.authorName === context.appName && c.body === STICKY_TEXT);
-    const comment = existing ?? await reddit.submitComment({ id: postId, text: STICKY_TEXT, runAs: 'APP' });
+    const existing = comments.find((c) => c.parentId === postId && c.authorName === context.appName && c.body.startsWith(STICKY_TEXT));
+    const comment = existing ?? await reddit.submitComment({ id: postId, text: day ? await scoreStickyText(day) : STICKY_TEXT, runAs: 'APP' });
     if (!comment.stickied) await comment.distinguish(true);
     return comment.id;
   });
@@ -231,7 +283,7 @@ export async function shareScore(day: Day, userId: string, postId: `t3_${string}
   const key = `share:${day.date}:${userId}`;
   const id = await commentOnce(key, async () => {
     const text = await scoreComment(day, userId);
-    const sticky = await scoreSticky(postId);
+    const sticky = await scoreSticky(postId, day);
     return (await reddit.submitComment({ id: sticky, text, runAs: 'USER' })).id;
   });
   return { id };
@@ -244,7 +296,7 @@ export async function dayStats(day: Day): Promise<DayStats> {
     redis.hLen(k.done(day.date)),
     redis.hGetAll(k.hist(day.date)),
     redis.hGetAll(k.taps(day.date)),
-    redis.hGet(k.first(day.date), 'name'),
+    redis.hGetAll(k.first(day.date)),
   ]);
   return {
     date: day.date,
@@ -253,6 +305,33 @@ export async function dayStats(day: Day): Promise<DayStats> {
     anon: Number(anon ?? 0),
     hist: [0, 1, 2, 3].map((i) => Number(hist[i] ?? 0)) as DayStats['hist'],
     taps: day.board.pieces.map((_, i) => Number(taps[i] ?? 0)),
-    firstSweeper: first ?? null,
+    firstSweeper: first.name ?? null,
+    firstAvatar: first.avatar ?? null,
   };
+}
+
+async function yesterdayRecap(day: Day): Promise<Recap['yesterday']> {
+  const previous = dayFor(addDays(day.date, -1));
+  if (!previous) return null;
+  const stats = await dayStats(previous);
+  const players = stats.players + stats.anon;
+  if (!players) return null;
+  const swept = stats.hist[1] + stats.hist[2] + stats.hist[3];
+  return { number: previous.number, players, sweptPct: Math.round(100 * swept / players), firstSweeper: stats.firstSweeper, firstAvatar: stats.firstAvatar };
+}
+
+export async function recap(day: Day, who: Who): Promise<Recap> {
+  const [yesterday, streak] = await Promise.all([
+    yesterdayRecap(day),
+    who.userId ? getStreak(who.userId, day.date) : null,
+  ]);
+  return { yesterday, streak };
+}
+
+async function scoreStickyText(day: Day): Promise<string> {
+  const yesterday = await yesterdayRecap(day);
+  if (!yesterday) return STICKY_TEXT;
+  const { number, players, sweptPct, firstSweeper } = yesterday;
+  const first = firstSweeper ? `, first sweep by u/${firstSweeper}` : '';
+  return `${STICKY_TEXT}\n\nYesterday's ${GAME_NAME} #${number}: ${players} played, ${sweptPct}% swept${first}.`;
 }

@@ -44,6 +44,16 @@ afterEach(() => {
 });
 
 describe('Stage', () => {
+  it.each(['cracker', 'star', 'row', 'col'] as const)('renders a %s guide icon as PNG data', (kind) => {
+    // jsdom has no canvas encoder, so stand in for its toDataURL implementation; the mock context needs a real canvas.
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement) {
+      const noop = () => ({ addColorStop: () => undefined });
+      return new Proxy({ canvas: this }, { get: (t, k) => Reflect.get(t, k) ?? noop }) as unknown as CanvasRenderingContext2D;
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext);
+    expect(Stage.pieceIcon(kind, 28)).toMatch(/^data:image\/png/);
+  });
+
   it('ignores a locked tap and fires an unlocked tap before the result', () => {
     const [idx] = DEMO_SCRIPT[0]!;
     const piece = DEMO_BOARD.pieces[idx!]!;
