@@ -5,8 +5,9 @@ import { appRouter } from '../trpc';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import { bumpStreak, dailyGet, dayFor, dayStats, flairText, myDay, playMatch, PlayError, postDate, recap, setStreakFlair, shareScore, today, type Day } from './fuse';
+import { bumpStreak, dailyGet, dayFor, dayStats, flairText, myDay, playMatch, PlayError, postDate, recap, setStreakFlair, shareScore, today, tomorrowOf, weekOf, type Day } from './fuse';
 import { createDailyPost, postTitle } from './post';
+import { teaser } from '../../shared/api';
 
 const one = dayFor('2026-12-01')!; // sparks 1
 const two = dayFor(pack.days.find((d) => d.board.sparks === 2)!.date)!;
@@ -119,8 +120,34 @@ test('streak: next day +1, gap resets, older puzzle and same day leave it', asyn
 });
 
 test('recap has no yesterday before the pack or before anyone finished', async () => {
-  expect(await recap(one, user(1))).toEqual({ yesterday: null, streak: null });
-  expect(await recap(dayFor(addDays(one.date, 1))!, user(1))).toEqual({ yesterday: null, streak: null });
+  expect(await recap(one, user(1))).toEqual({ date: one.date, yesterday: null, streak: null, tomorrow: tomorrowOf(one) });
+  const next = dayFor(addDays(one.date, 1))!;
+  expect(await recap(next, user(1))).toEqual({ date: next.date, yesterday: null, streak: null, tomorrow: tomorrowOf(next) });
+});
+
+test('week card reads Mon..Sun of the puzzle week and leaves later days empty', async () => {
+  const who = user(1);
+  // Dec 1 2026 is a Tuesday: Monday Nov 30 has no board (-1), Wednesday on is later than the puzzle
+  await dailyGet(one, who);
+  await playMatch(one, who, 1, sweep(one));
+  expect(await weekOf(one.date, who.userId!)).toEqual([-1, 1, null, null, null, null, null]);
+  // A month on, results past the 30-day retention are unknown (-1), not missed.
+  expect(await weekOf('2026-12-04', 't2_nobody', new Date('2027-01-02T12:00:00Z'))).toEqual([-1, -1, -1, -1, null, null, null]);
+  const thu = dayFor(addDays(one.date, 2))!;
+  for (let no = 1; no <= 3; no++) await playMatch(thu, who, no, miss(thu));
+  expect((await dailyGet(thu, who)).week).toEqual([-1, 1, null, 0, null, null, null]);
+  // the pack ends Wed Mar 31 2027: Thu-Sun of that week have no board
+  const lastDay = dayFor(pack.days.at(-1)!.date)!;
+  expect((await weekOf(lastDay.date, who.userId!)).slice(3)).toEqual([-1, -1, -1, -1]);
+  expect((await dailyGet(thu, { userId: undefined, username: null })).week).toBeNull();
+});
+
+test('tomorrow teaser names the weekday and mechanic, never positions, and stops at the pack end', () => {
+  const fri = dayFor('2026-12-04')!;
+  const sat = dayFor('2026-12-05')!;
+  expect(tomorrowOf(fri)).toEqual({ weekday: 'Saturday', sparks: 2, pieces: sat.board.pieces.length, damp: sat.board.pieces.some((p) => p.damp) });
+  expect(teaser(tomorrowOf(fri)!)).toMatch(/^Tomorrow: Saturday · two sparks · \d+ pieces/);
+  expect(tomorrowOf(dayFor(pack.days.at(-1)!.date)!)).toBeNull();
 });
 
 test('recap reports yesterday’s finishers and first sweep without counting a play', async () => {
@@ -133,8 +160,10 @@ test('recap reports yesterday’s finishers and first sweep without counting a p
   for (let no = 1; no <= 3; no++) await playMatch(one, user(2), no, miss(one));
 
   expect(await recap(day, who)).toEqual({
+    date: day.date,
     yesterday: { number: one.number, players: 2, sweptPct: 50, firstSweeper: who.username, firstAvatar: avatar },
     streak: { cur: 1, best: 1 },
+    tomorrow: tomorrowOf(day),
   });
   expect(Number(await redis.get(`plays:${one.date}`))).toBe(1);
   expect(await redis.get(`plays:${day.date}`)).toBeFalsy();

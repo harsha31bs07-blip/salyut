@@ -25,19 +25,23 @@ export interface FuseBand {
   minWaves: number;
   /** Median pieces a single-piece match clears, as a share of the board (sparks 2: both sparks must matter). */
   maxMedian: number;
-  /** Most pieces no blast reaches (each one is a forced spark). */
+  /** Most pieces no blast reaches (each one is a forced spark). 0 on Tue-Fri: a lone unhittable piece gives the answer away. */
   maxForced?: number;
+  /** Every region of the grid (2 columns x 3 rows) holds a piece, so the board looks full. */
+  regions?: boolean;
+  /** At least one winner is a dry piece, so trying the damp pieces first is not a shortcut. */
+  dryWinner?: boolean;
 }
 
 /** Index = UTC weekday, 0 = Sunday. */
 export const FUSE_BANDS: readonly FuseBand[] = [
-  { name: 'Sun', n: [24, 28], sparks: 2, rockets: [2, 3], damp: [2, 4], maxWinners: 2, noSingle: true, minWaves: 6, maxMedian: 0.7, maxForced: 1 },
-  { name: 'Mon', n: [10, 12], sparks: 1, rockets: [0, 0], damp: [0, 0], maxWinners: 3, minWaves: 4, maxMedian: 0.4 },
-  { name: 'Tue', n: [13, 15], sparks: 1, rockets: [0, 1], damp: [0, 0], maxWinners: 2, minWaves: 5, maxMedian: 0.4 },
-  { name: 'Wed', n: [15, 18], sparks: 1, rockets: [1, 2], damp: [0, 0], maxWinners: 2, trap: true, minWaves: 5, maxMedian: 0.4 },
-  { name: 'Thu', n: [18, 21], sparks: 1, rockets: [1, 3], damp: [0, 0], maxWinners: 1, unique: true, trap: true, minWaves: 6, maxMedian: 0.4 },
-  { name: 'Fri', n: [18, 22], sparks: 1, rockets: [1, 3], damp: [2, 3], maxWinners: 1, unique: true, minWaves: 6, maxMedian: 0.4 },
-  { name: 'Sat', n: [20, 24], sparks: 2, rockets: [1, 3], damp: [0, 0], maxWinners: 3, noSingle: true, minWaves: 5, maxMedian: 0.7, maxForced: 1 },
+  { name: 'Sun', n: [26, 30], sparks: 2, rockets: [2, 3], damp: [2, 4], maxWinners: 2, noSingle: true, minWaves: 6, maxMedian: 0.7, maxForced: 1, regions: true },
+  { name: 'Mon', n: [13, 15], sparks: 1, rockets: [0, 0], damp: [0, 0], maxWinners: 3, minWaves: 4, maxMedian: 0.4, regions: true },
+  { name: 'Tue', n: [16, 18], sparks: 1, rockets: [0, 1], damp: [0, 0], maxWinners: 2, minWaves: 5, maxMedian: 0.4, maxForced: 0, regions: true },
+  { name: 'Wed', n: [18, 21], sparks: 1, rockets: [1, 2], damp: [0, 0], maxWinners: 3, trap: true, minWaves: 5, maxMedian: 0.4, maxForced: 0, regions: true },
+  { name: 'Thu', n: [20, 23], sparks: 1, rockets: [1, 3], damp: [0, 0], maxWinners: 3, trap: true, minWaves: 6, maxMedian: 0.4, maxForced: 0, regions: true },
+  { name: 'Fri', n: [20, 23], sparks: 1, rockets: [1, 3], damp: [2, 3], maxWinners: 3, trap: true, minWaves: 6, maxMedian: 0.4, maxForced: 0, regions: true, dryWinner: true },
+  { name: 'Sat', n: [22, 26], sparks: 2, rockets: [1, 3], damp: [0, 0], maxWinners: 3, noSingle: true, minWaves: 5, maxMedian: 0.7, maxForced: 1, regions: true },
 ];
 
 export const bandForDate = (date: string): FuseBand => FUSE_BANDS[new Date(date + 'T00:00:00Z').getUTCDay()]!;
@@ -130,6 +134,7 @@ export function meets(b: Board, band: FuseBand, sol: Solution, e: number[][]): b
   const n = b.pieces.length;
   const rk = b.pieces.filter((p) => p.k === 'row' || p.k === 'col').length;
   const dp = b.pieces.filter((p) => p.damp).length;
+  if (b.sparks !== band.sparks) return false;
   if (n < band.n[0] || n > band.n[1]) return false;
   if (rk < band.rockets[0] || rk > band.rockets[1] || dp < band.damp[0] || dp > band.damp[1]) return false;
   if (!sol.sweeps.length || sol.sweeps.length > band.maxWinners) return false;
@@ -137,8 +142,15 @@ export function meets(b: Board, band: FuseBand, sol: Solution, e: number[][]): b
   if (band.noSingle && sol.single.some((c) => c === n)) return false;
   if (median(sol.single) > band.maxMedian * n) return false;
   if (band.maxForced !== undefined) {
-    const hit = new Set(e.flat());
-    if (n - hit.size > band.maxForced) return false;
+    // A piece the chain can never set off must be lit by hand: dry with no incoming blast, damp with fewer than two.
+    const inc = new Array<number>(n).fill(0);
+    for (const l of e) for (const j of l) inc[j]!++;
+    if (b.pieces.filter((p, i) => inc[i]! < (p.damp ? 2 : 1)).length > band.maxForced) return false;
+  }
+  if (band.dryWinner && !sol.sweeps.some((w) => w.some((i) => !b.pieces[i]!.damp))) return false;
+  if (band.regions) {
+    const occupied = new Set(b.pieces.map((p) => Math.floor((p.x * 2) / b.w) + 2 * Math.floor((p.y * 3) / b.h)));
+    if (occupied.size < 6) return false;
   }
   if (band.trap) {
     const big = Math.max(...e.map((x) => x.length));

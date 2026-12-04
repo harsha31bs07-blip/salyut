@@ -3,7 +3,7 @@ import { context, reddit, redis, type Comment } from '@devvit/web/server';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import type { DailyGet, DayStats, MatchPlay, MyDay, PlayedMatch, Recap, Streak } from '../../shared/api';
+import type { DailyGet, DayStats, MatchPlay, MyDay, PlayedMatch, Recap, Streak, Tomorrow } from '../../shared/api';
 import { GAME_NAME, MATCHES } from '../../shared/api';
 import { summary, toResult } from '../../shared/fuse/result';
 
@@ -24,8 +24,37 @@ export const today = (now = new Date()): string => {
   return d < first ? first : d;
 };
 
+/** The player's Mon..Sun results for the week holding `date` (days after `date` stay null). */
+export async function weekOf(date: string, userId: string, now = new Date()): Promise<(number | null)[]> {
+  // Results expire 30 days after the last write (on or after their day): older missing ones are unknown, not missed.
+  const gone = addDays(today(now), -(RETENTION_SECONDS / 86400 - 1));
+  const t = Date.parse(date + 'T00:00:00Z');
+  const monday = t - ((new Date(t).getUTCDay() + 6) % 7) * 864e5;
+  const dates = Array.from({ length: 7 }, (_, i) => new Date(monday + i * 864e5).toISOString().slice(0, 10));
+  return Promise.all(
+    dates.map(async (d) => {
+      if (!days.has(d)) return -1;
+      if (d > date) return null;
+      const v = await redis.hGet(k.done(d), userId);
+      if (v == null) return d < gone ? -1 : null;
+      return Number(v);
+    }),
+  );
+}
+
 /** Pack day for a date, or null outside the pack. */
 export const dayFor = (date: string): Day | null => days.get(date) ?? null;
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** The day after `day`, without positions (null at the end of the pack). */
+export function tomorrowOf(day: Day): Tomorrow | null {
+  const next = new Date(Date.parse(day.date + 'T00:00:00Z') + 864e5);
+  const t = dayFor(next.toISOString().slice(0, 10));
+  if (!t) return null;
+  const { sparks, pieces } = t.board;
+  return { weekday: WEEKDAYS[next.getUTCDay()]!, sparks, pieces: pieces.length, damp: pieces.some((p) => p.damp) };
+}
 
 /** Puzzle date of a post (posts made outside the app play today). */
 export async function postDate(postId: string | undefined): Promise<string> {
@@ -69,15 +98,16 @@ async function getStreak(userId: string, date?: string): Promise<Streak | null> 
 export async function dailyGet(day: Day, who: Who): Promise<DailyGet> {
   await redis.incrBy(k.plays(day.date), 1);
   await redis.expire(k.plays(day.date), RETENTION_SECONDS);
-  const base = { ...day, signedIn: !!who.userId, username: who.username };
-  if (!who.userId) return { ...base, matches: [], sweptOn: null, streak: null, avatar: null };
-  const [matches, done, streak, avatar] = await Promise.all([
+  const base = { ...day, signedIn: !!who.userId, username: who.username, tomorrow: tomorrowOf(day) };
+  if (!who.userId) return { ...base, matches: [], sweptOn: null, streak: null, avatar: null, week: null };
+  const [matches, done, streak, avatar, week] = await Promise.all([
     myMatches(day.date, who.userId),
     redis.hGet(k.done(day.date), who.userId),
     getStreak(who.userId),
     who.username ? avatarOf(who.userId, who.username) : null,
+    weekOf(day.date, who.userId),
   ]);
-  return { ...base, matches, sweptOn: done == null ? null : Number(done), streak, avatar };
+  return { ...base, matches, sweptOn: done == null ? null : Number(done), streak, avatar, week };
 }
 
 /** The caller's own day for the splash. Unlike dailyGet it does not count a play. Null before the first match. */
@@ -325,7 +355,7 @@ export async function recap(day: Day, who: Who): Promise<Recap> {
     yesterdayRecap(day),
     who.userId ? getStreak(who.userId, day.date) : null,
   ]);
-  return { yesterday, streak };
+  return { date: day.date, yesterday, streak, tomorrow: tomorrowOf(day) };
 }
 
 async function scoreStickyText(day: Day): Promise<string> {

@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { addDays, checkPack, type Pack } from '../shared/engine';
-import { checkBoard, edges, solve, type Board } from '../shared/fuse';
+import { bandForDate, checkBoard, edges, meets, solve, type Board } from '../shared/fuse';
 import fusePack from './fusepack.json';
 
 const file = new URL('./pack.json', import.meta.url);
@@ -46,6 +47,19 @@ describe('Fuse daily pack', () => {
       expect(sol.sweeps.every((starts) => starts.some((i) => i >= board.sparks)), day.date).toBe(true);
       const inGrowthOrder = board.pieces.every((_, i) => i < board.sparks || e.slice(0, i).some((hits) => hits.includes(i)));
       expect(inGrowthOrder, day.date).toBe(false);
+    }
+  });
+
+  it('keeps the published days and meets the current bands from Dec 5 2026', () => {
+    expect(fusePack.days.slice(0, 4).map((d) => d.date)).toEqual(['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04']);
+    // Digest of the published entries (#1-#4) as shipped in 08313c4: a changed published board fails here.
+    expect(createHash('sha256').update(JSON.stringify(fusePack.days.slice(0, 4))).digest('hex')).toBe(
+      'c09bbade00155c14bdd1bb940a26b3c2eed9b5eeea83c5f506f7855f3f2f22ae',
+    );
+    for (const day of fusePack.days.filter((d) => d.date >= '2026-12-05')) {
+      const board = day.board as Board;
+      const e = edges(board);
+      expect(meets(board, bandForDate(day.date), solve(board, e), e), day.date).toBe(true);
     }
   });
 

@@ -40,9 +40,16 @@ const { values: a } = parseArgs({
 });
 
 const addDays = (d: string, n: number) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
-const keepBefore = a['keep-before'] ?? addDays(new Date().toISOString().slice(0, 10), 1);
+// Days up to today (UTC) are live or published: always kept, whatever --keep-before says.
+const tomorrow = addDays(new Date().toISOString().slice(0, 10), 1);
+const keepBefore = a['keep-before'] && a['keep-before'] > tomorrow ? a['keep-before'] : tomorrow;
 const old: FuseDay[] = existsSync(a.out!) ? (JSON.parse(readFileSync(a.out!, 'utf8')) as { days: FuseDay[] }).days : [];
 const byDate = new Map(old.filter((d) => d.date < keepBefore).map((d) => [d.date, d]));
+// The server numbers puzzles by position in the pack, so published days must stay first and unchanged.
+if (old.length && a.from! > old[0]!.date) {
+  console.error(`--from ${a.from} would drop published days from ${old[0]!.date}; nothing written`);
+  process.exit(1);
+}
 
 const days: FuseDay[] = [];
 const t0 = Date.now();
@@ -90,13 +97,23 @@ for (const d of days) {
   const e = edges(d.board);
   const sol = solve(d.board, e);
   if (JSON.stringify(sol.sweeps) !== JSON.stringify(d.sweeps)) problems.push(`${d.date}: sweeps differ`);
-  if (!meets(d.board, bandForDate(d.date), sol, e)) problems.push(`${d.date}: band ${d.band} not met`);
+  // Kept days were made under older bands; only new days must meet today's bands.
+  if (d.date >= keepBefore && !meets(d.board, bandForDate(d.date), sol, e)) problems.push(`${d.date}: band ${d.band} not met`);
   const key = boardKey(d.board);
   if (keys.has(key)) problems.push(`${d.date}: repeated board`);
   keys.add(key);
 }
+for (const [i, o] of old.entries()) {
+  if (o.date >= keepBefore) break;
+  if (JSON.stringify(days[i]) !== JSON.stringify(o)) problems.push(`${o.date}: published day #${i + 1} changed`);
+}
 if (problems.length) {
   console.error(`${problems.length} problems, nothing written:\n` + problems.slice(0, 20).join('\n'));
+  process.exit(1);
+}
+// A run that crosses midnight UTC would have protected one day too few: start again.
+if (addDays(new Date().toISOString().slice(0, 10), 1) !== tomorrow) {
+  console.error('UTC date changed during the run; nothing written, run again');
   process.exit(1);
 }
 mkdirSync(dirname(a.out!), { recursive: true });

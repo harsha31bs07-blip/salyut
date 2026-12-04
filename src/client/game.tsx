@@ -5,8 +5,8 @@ import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
 import { FuseGame } from './fuse/FuseGame';
-import { Avatar, Stats } from './fuse/Stats';
-import { GAME_NAME, type DailyGet, type DayStats, type MatchPlay } from '../shared/api';
+import { Avatar, Stats, WeekCard } from './fuse/Stats';
+import { GAME_NAME, teaser, type DailyGet, type DayStats, type MatchPlay } from '../shared/api';
 
 const fmtDate = (date: string) =>
   new Date(date + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -15,7 +15,25 @@ const needsDailyRefresh = (error: unknown) =>
   error instanceof TRPCClientError &&
   (error.data?.code === 'BAD_REQUEST' || (error.data?.code === 'CONFLICT' && error.message === 'puzzle changed'));
 
+const utcToday = () => new Date().toISOString().slice(0, 10);
+
+/** Today's UTC date, kept fresh across midnight and when the page comes back into view. */
+function useUtcToday(): string {
+  const [date, setDate] = useState(utcToday);
+  useEffect(() => {
+    const check = () => setDate(utcToday());
+    const id = window.setInterval(check, 60000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
+  return date;
+}
+
 export const App = () => {
+  const utcDate = useUtcToday();
   const [day, setDay] = useState<DailyGet | null>(null);
   const [dayRevision, setDayRevision] = useState(0);
   const [error, setError] = useState('');
@@ -99,7 +117,9 @@ export const App = () => {
         </p>
       )}
       {last?.flair && <p className="fuse-flair">Your flair here is now “{last.flair}”.</p>}
+      {sweptOn != null && day.week && <WeekCard week={day.week} date={day.date} sweptOn={sweptOn} />}
       {stats && <Stats stats={stats} mine={sweptOn} />}
+      {sweptOn != null && day.tomorrow && day.date === utcDate && <p className="fuse-teaser">{teaser(day.tomorrow)}</p>}
       {last?.firstSweeper && <p className="fuse-first">First sweep of the day. That was you.</p>}
       {day.signedIn && sweptOn != null && (
         <>

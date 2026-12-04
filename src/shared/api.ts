@@ -14,7 +14,20 @@ export interface Streak {
   best: number;
 }
 
+/** Spoiler-free facts about tomorrow's board, for the teaser line. */
+export interface Tomorrow {
+  weekday: string;
+  sparks: 1 | 2;
+  pieces: number;
+  damp: boolean;
+}
+
+export const teaser = (t: Tomorrow): string =>
+  `Tomorrow: ${t.weekday} · ${t.sparks === 2 ? 'two sparks' : 'one spark'} · ${t.pieces} pieces${t.damp ? ' · damp ones' : ''}`;
+
 export interface Recap {
+  /** The post's puzzle date. */
+  date: string;
   yesterday: {
     number: number;
     players: number;
@@ -23,6 +36,7 @@ export interface Recap {
     firstAvatar: string | null;
   } | null;
   streak: Streak | null;
+  tomorrow: Tomorrow | null;
 }
 
 export interface DailyGet {
@@ -39,6 +53,10 @@ export interface DailyGet {
   streak: Streak | null;
   /** The caller's snoovatar URL, if they have one. */
   avatar: string | null;
+  tomorrow: Tomorrow | null;
+  /** Mon..Sun of this puzzle's week: match that swept (1..3), 0 = no sweep, null = not finished (later days too),
+   *  -1 = no board that day (before or after the pack). */
+  week: (number | null)[] | null;
 }
 
 /** What the splash shows a returning player: their own day, read without counting a play. */

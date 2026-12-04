@@ -5,7 +5,7 @@ import { requestExpandedMode } from '@devvit/web/client';
 import { StrictMode, useEffect, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { createRoot } from 'react-dom/client';
 import { trpc } from './trpc';
-import { GAME_NAME, MATCHES, type DayStats, type MyDay, type Recap } from '../shared/api';
+import { GAME_NAME, MATCHES, teaser, type DayStats, type MyDay, type Recap } from '../shared/api';
 import { Stage } from './fuse/stage';
 import { DEMO_BOARD, DEMO_SCRIPT } from './fuse/demo';
 import { Avatar } from './fuse/Stats';
@@ -115,6 +115,8 @@ export const Splash = () => {
   const past = mine != null && mine.date !== new Date().toISOString().slice(0, 10);
   const live = stats && done > 0 ? `${done} played · ${swept} swept` : '';
   const { yesterday, streak } = recap ?? {};
+  /** Countdown and teaser only when a recap for this post's day confirms a next board. */
+  const countdown = finished && !past && recap?.date === mine?.date && recap?.tomorrow != null;
   const yesterdayLine = yesterday && (
     <p className="fuse-live">
       Yesterday #{yesterday.number}: {yesterday.players} played · {yesterday.sweptPct}% swept
@@ -138,9 +140,10 @@ export const Splash = () => {
           {finished ? (past ? 'See the results' : "See today's results") : `Light match ${mine.matches.length + 1}`}
         </button>
         <p className="fuse-live">
-          {finished && past ? live || 'Played' : finished ? `Next board in ${nextBoard}` : live || 'Your board is waiting.'}
-          {finished && !past && live && <> · {live}</>}
+          {countdown ? `Next board in ${nextBoard}` : finished ? live || 'Played' : live || 'Your board is waiting.'}
+          {countdown && live && <> · {live}</>}
         </p>
+        {countdown && <p className="fuse-live fuse-teaser">{teaser(recap!.tomorrow!)}</p>}
         {finished && yesterdayLine}
       </div>
     );
@@ -148,7 +151,7 @@ export const Splash = () => {
     <div className="fuse fuse-splash">
       <h1>{GAME_NAME}</h1>
       <p className="fuse-tag fuse-tagline">One match. Make it count.</p>
-      <p className="fuse-rule">{streak ? `Streak ${streak.cur} · light today to keep it` : 'Light one piece. Clear the board.'}</p>
+      <p className="fuse-rule">{streak && recap?.date === new Date().toISOString().slice(0, 10) ? `Streak ${streak.cur} · finish today to keep it` : 'Light one piece. Clear the board.'}</p>
       <div className="fuse-demo" ref={slot} onClick={open} aria-hidden="true">
         <canvas ref={canvas} className="fuse-canvas" />
       </div>

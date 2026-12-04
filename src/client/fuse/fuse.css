@@ -146,6 +146,7 @@
 .fuse-copy-status.failed { color: var(--miss); }
 .fuse-streak, .fuse-first { margin: 0; font-weight: 700; }
 .fuse-first { color: var(--teal); }
+.fuse-teaser { margin: 0; color: var(--ink); font-weight: 600; font-size: 14px; }
 .fuse-flair { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .fuse-avatar { display: inline-block; vertical-align: -0.3em; margin-right: 4px; border-radius: 50%; object-fit: cover; object-position: top; background: rgba(107, 89, 78, 0.15); }
 .fuse-stats { box-sizing: border-box; width: 100%; max-width: 320px; font-size: 14px; text-align: left; }
@@ -158,3 +159,17 @@
 .fuse-you { margin-left: var(--space-1); padding: 0 var(--space-1); border-radius: var(--space-1); font-size: 11px; font-weight: 700; color: var(--on-red); background: var(--red); }
 .fuse-hist.mine span { font-weight: 700; }
 .fuse-comment-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: var(--space-3); }
+
+/* Week card: Mon..Sun under the result */
+.fuse-week { display: grid; grid-template-columns: repeat(7, minmax(0, 34px)); justify-content: center; gap: 6px; }
+.fuse-week-day { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 0; height: 42px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--paper); }
+.fuse-week-day small { font-size: 11px; color: var(--muted); line-height: 1; }
+.fuse-week-day b { font-size: 16px; line-height: 1.3; min-height: 1.3em; }
+.fuse-week-day.swept { background: var(--gold); border-color: var(--gold); }
+.fuse-week-day.swept small { color: var(--ink); }
+.fuse-week-day.nosweep b { color: var(--miss); }
+.fuse-week-day.missed b { color: var(--muted); }
+.fuse-week-day.future { border-style: dashed; background: transparent; }
+.fuse-week-day.today { border-color: var(--border-strong); box-shadow: 0 0 0 1px var(--border-strong); }
+.fuse-week-note { grid-column: 1 / -1; margin: 0; text-align: center; color: var(--muted); font-size: 13px; }
+.fuse-week-day.none { border-color: transparent; background: transparent; opacity: 0.5; }

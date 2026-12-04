@@ -29,3 +29,27 @@ export function Stats({ stats, mine }: { stats: DayStats; mine: number | null })
     </div>
   );
 }
+
+const WEEK_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+/** Mon..Sun of this week: the match that swept, x for no sweep, a dot for a missed day, blank for days to come
+ *  and for days without a board (-1). */
+export function WeekCard({ week, date, sweptOn }: { week: (number | null)[]; date: string; sweptOn: number | null }) {
+  const today = (new Date(date + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  const cells = week.map((v, i) => (i === today ? sweptOn : v));
+  return (
+    <div className="fuse-week" aria-label="Your week">
+      {cells.map((v, i) => {
+        const state = v === -1 ? 'none' : i > today ? 'future' : v == null ? 'missed' : v === 0 ? 'nosweep' : 'swept';
+        const mark = state === 'swept' ? String(v) : state === 'nosweep' ? '×' : state === 'missed' ? '·' : '';
+        return (
+          <span key={i} className={`fuse-week-day ${state}${i === today ? ' today' : ''}`} title={state}>
+            <small>{WEEK_LABELS[i]}</small>
+            <b>{mark}</b>
+          </span>
+        );
+      })}
+      {today < 6 && cells[6] !== -1 && <p className="fuse-week-note">Sunday is the big one.</p>}
+    </div>
+  );
+}
