@@ -23,7 +23,7 @@ export interface Tomorrow {
 }
 
 export const teaser = (t: Tomorrow): string =>
-  `Tomorrow: ${t.weekday} · ${t.sparks === 2 ? 'two sparks' : 'one spark'} · ${t.pieces} pieces${t.damp ? ' · damp ones' : ''}`;
+  `Tomorrow: ${t.weekday} · ${t.sparks === 2 ? 'two sparks' : 'one spark'} · ${t.pieces} pieces${t.damp ? ' · damp ones' : ''}`;
 
 export interface Recap {
   /** The post's puzzle date. */

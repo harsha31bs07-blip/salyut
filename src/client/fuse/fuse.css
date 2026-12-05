@@ -146,7 +146,7 @@
 .fuse-copy-status.failed { color: var(--miss); }
 .fuse-streak, .fuse-first { margin: 0; font-weight: 700; }
 .fuse-first { color: var(--teal); }
-.fuse-teaser { margin: 0; color: var(--ink); font-weight: 600; font-size: 14px; }
+.fuse-teaser { margin: 0; color: var(--ink); font-weight: 600; font-size: 14px; text-wrap: balance; }
 .fuse-flair { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .fuse-avatar { display: inline-block; vertical-align: -0.3em; margin-right: 4px; border-radius: 50%; object-fit: cover; object-position: top; background: rgba(107, 89, 78, 0.15); }
 .fuse-stats { box-sizing: border-box; width: 100%; max-width: 320px; font-size: 14px; text-align: left; }
@@ -182,4 +182,6 @@
 .fuse-sweepers li.more { padding-left: var(--space-2); color: var(--muted); }
 
 .fuse-result button.link { min-height: 44px; }
+/* Stacked links: the 44 px tap targets already space them, so drop the grid gap between them. */
+.fuse-result button.link + button.link { margin-top: calc(-1 * var(--space-2)); }
 .fuse-card pre, .fuse-stats, .fuse-sweepers, .fuse-live { user-select: text; -webkit-user-select: text; }
