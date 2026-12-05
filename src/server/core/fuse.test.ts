@@ -5,7 +5,7 @@ import { appRouter } from '../trpc';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import { bumpStreak, dailyGet, dayFor, dayStats, flairText, myDay, playMatch, PlayError, postDate, recap, setStreakFlair, shareScore, today, tomorrowOf, weekOf, type Day } from './fuse';
+import { bumpStreak, dailyGet, dayFor, dayStats, flairMine, flairText, myDay, playMatch, PlayError, postDate, recap, setStreakFlair, shareScore, today, tomorrowOf, weekOf, type Day } from './fuse';
 import { createDailyPost, postTitle } from './post';
 import { teaser } from '../../shared/api';
 
@@ -65,10 +65,12 @@ test('three misses end the day with no sweep; only match 1 counts for taps', asy
   expect(s.taps[m[0]!]).toBe(1);
 });
 
-test('replaying a recorded match changes nothing; skipping a match is refused', async () => {
+test('replaying a recorded match changes nothing; other starts or a skipped match are refused', async () => {
   await playMatch(one, user(1), 1, miss(one));
-  const r = await playMatch(one, user(1), 1, sweep(one));
+  const r = await playMatch(one, user(1), 1, miss(one));
   expect(r.swept).toBe(false); // answered from the record
+  // A second tab that tapped a sweep for the same match must not be told it swept.
+  await expect(playMatch(one, user(1), 1, sweep(one))).rejects.toThrow('match already played');
   expect((await dailyGet(one, user(1))).matches).toHaveLength(1);
   await expect(playMatch(one, user(2), 2, miss(one))).rejects.toBeInstanceOf(PlayError);
 });
@@ -92,6 +94,10 @@ test('20 players sweep at once: one first sweeper, hist 20', async () => {
   const s = await dayStats(one);
   expect(s.hist[1]).toBe(20);
   expect(s.players).toBe(20);
+  // first place and the list come from one counter, so they agree under concurrency
+  expect(s.sweepers[0]!.name).toBe(s.firstSweeper);
+  expect(new Set(s.sweepers.map((x) => x.name)).size).toBe(8);
+  expect(s.sweeperCount).toBe(20);
 });
 
 test('one player sends the same match 10 times at once: counted once', async () => {
@@ -172,7 +178,8 @@ test('recap reports yesterday’s finishers and first sweep without counting a p
   await redis.set(`postdate:${postId}`, day.date);
   await runWithContext({ ...context, postId, userId: undefined }, async () => {
     expect(await appRouter.createCaller({}).stats.recap()).toMatchObject({
-      yesterday: { number: one.number, players: 3, sweptPct: 33 },
+      // a logged-out sweep is not in the signed-in sweep counts, so it stays out of both numbers
+      yesterday: { number: one.number, players: 2, sweptPct: 50 },
       streak: null,
     });
   });
@@ -331,6 +338,7 @@ test('player and per-day stat keys expire within 30 days after writes', async ()
   const keys = [
     `m:${date}:${who.userId}`, `done:${date}`, `first:${date}`, `streak:${who.userId}`,
     `share:${date}:${who.userId}`, `sticky:${postId}`, `plays:${date}`, `anon:${date}`, `hist:${date}`, `taps:${date}`,
+    `sweepn:${date}`, `sweepers:${date}`, `sweeper:${date}`,
   ];
   for (const key of keys) {
     const expiresAt = await redis.expireTime(key);
@@ -359,10 +367,10 @@ test('myDay: null before a match, then the own matches and result, never countin
 });
 
 describe('streak flair', () => {
-  const setup = (current: string | undefined) => {
-    vi.spyOn(reddit, 'getSubredditByName').mockResolvedValue({
-      getUserFlair: async () => ({ users: current === undefined ? [] : [{ user: 'u1', flairText: current }] }),
-    } as unknown as Awaited<ReturnType<typeof reddit.getSubredditByName>>);
+  const setup = (current: string | undefined, flairCssClass?: string) => {
+    vi.spyOn(reddit, 'getUserByUsername').mockResolvedValue({
+      getUserFlairBySubreddit: async () => (current === undefined ? undefined : { user: 'u1', flairText: current, flairCssClass }),
+    } as unknown as Awaited<ReturnType<typeof reddit.getUserByUsername>>);
     return vi.spyOn(reddit, 'setUserFlair').mockResolvedValue(undefined);
   };
   const streak = { cur: 4, best: 6 };
@@ -389,11 +397,39 @@ describe('streak flair', () => {
     expect(set).not.toHaveBeenCalled();
   });
 
-  test('a failing flair call never breaks the play', async () => {
-    vi.spyOn(reddit, 'getSubredditByName').mockRejectedValue(new Error('no flair scope'));
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  test('our own flair is matched exactly: a mod flair that starts like ours is kept', async () => {
+    const set = setup('🎆 Salyut Champion');
     await runWithContext({ subredditName: 'salyut_dev' } as never, async () => {
       expect(await setStreakFlair('u1', streak)).toBeNull();
+    });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  test('a style-only flair (CSS class, no text) is kept', async () => {
+    const set = setup('', 'gold');
+    await runWithContext({ subredditName: 'salyut_dev' } as never, async () => {
+      expect(await setStreakFlair('u1', streak)).toBeNull();
+    });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  test('finishing never touches flair; the opt-in sets it only with a live streak', async () => {
+    const set = setup('');
+    await runWithContext({ subredditName: 'salyut_dev' } as never, async () => {
+      await expect(flairMine(one, user(1))).rejects.toThrow('finish a day first');
+      await playMatch(one, user(1), 1, sweep(one));
+      expect(set).not.toHaveBeenCalled();
+      expect(await flairMine(one, user(1))).toBe('🎆 Salyut · 1-day streak');
+      await expect(flairMine(one, { userId: undefined, username: null })).rejects.toThrow('log in');
+    });
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failing flair call never breaks the play', async () => {
+    vi.spyOn(reddit, 'getUserByUsername').mockRejectedValue(new Error('no flair scope'));
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await runWithContext({ subredditName: 'salyut_dev' } as never, async () => {
+      expect(await setStreakFlair('u1', streak)).toBe(false); // failed, not "kept"
     });
   });
 });
@@ -403,4 +439,66 @@ test('first sweeper keeps a snoovatar for the stats', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   await playMatch(one, user(7), 1, sweep(one));
   expect(await dayStats(one)).toMatchObject({ firstSweeper: 'u7', firstAvatar: 'https://i.redd.it/snoovatar/avatars/x.png' });
+});
+
+test('swept today lists logged-in sweepers in order with match and snoovatar, first few only', async () => {
+  vi.spyOn(reddit, 'getSnoovatarUrl').mockImplementation(async (name) => (name === 'u2' ? undefined : `https://i.redd.it/${name}.png`));
+  await playMatch(one, user(1), 1, sweep(one));
+  await playMatch(one, user(2), 1, miss(one));
+  await playMatch(one, user(2), 2, sweep(one));
+  for (let i = 3; i <= 3; i++) {
+    await playMatch(one, user(i), 1, miss(one));
+    await playMatch(one, user(i), 2, miss(one));
+    await playMatch(one, user(i), 3, miss(one)); // no sweep: not listed
+  }
+  await playMatch(one, { userId: undefined, username: null }, 1, sweep(one)); // logged out: not listed
+  const s = await dayStats(one);
+  expect(s.sweepers).toEqual([
+    { name: 'u1', on: 1, avatar: 'https://i.redd.it/u1.png' },
+    { name: 'u2', on: 2, avatar: null },
+  ]);
+  expect(s.sweeperCount).toBe(2);
+  await playMatch(one, user(1), 1, sweep(one)); // a replay adds nothing
+  expect((await dayStats(one)).sweeperCount).toBe(2);
+  for (let i = 10; i < 20; i++) await playMatch(one, user(i), 1, sweep(one));
+  const many = await dayStats(one);
+  expect(many.sweepers).toHaveLength(8);
+  expect(many.sweepers[0]!.name).toBe('u1');
+  expect(many.sweeperCount).toBe(12);
+});
+
+test('a later sweeper uses the cached snoovatar and never calls Reddit while saving', async () => {
+  const api = vi.spyOn(reddit, 'getSnoovatarUrl').mockResolvedValue('https://i.redd.it/first.png');
+  await playMatch(one, user(1), 1, sweep(one));
+  expect(api).toHaveBeenCalledTimes(1); // the first sweeper only
+  await redis.set('avatar:t2_u2', 'https://i.redd.it/u2.png');
+  await playMatch(one, user(2), 1, sweep(one));
+  await playMatch(one, user(3), 1, sweep(one)); // cold cache: no avatar, no call
+  expect(api).toHaveBeenCalledTimes(1);
+  expect((await dayStats(one)).sweepers.map((x) => x.avatar)).toEqual(['https://i.redd.it/first.png', 'https://i.redd.it/u2.png', null]);
+});
+
+test('a first sweeper recorded before the list existed keeps first place', async () => {
+  await redis.hSet(`first:${one.date}`, { name: 'early' });
+  await redis.hIncrBy(`hist:${one.date}`, '1', 1);
+  const r = await playMatch(one, user(1), 1, sweep(one));
+  expect(r.firstSweeper).toBe(false);
+  const s = await dayStats(one);
+  expect(s).toMatchObject({ firstSweeper: 'early', sweeperCount: 2 });
+  expect(s.sweepers.map((x) => x.name)).toEqual(['u1']);
+});
+
+test('stats name today’s mode for the feed; yesterday’s recap skips the list', async () => {
+  expect(await dayStats(one)).toMatchObject({ sparks: 1, pieces: one.board.pieces.length });
+  expect(await dayStats(two)).toMatchObject({ sparks: 2 });
+  await playMatch(one, user(1), 1, sweep(one));
+  expect((await dayStats(one, { roster: false })).sweepers).toEqual([]);
+});
+
+test('a retried finish repairs a streak the first save never wrote', async () => {
+  await playMatch(one, user(1), 1, sweep(one));
+  await redis.del('streak:t2_u1'); // the first save died after recording the finish
+  const r = await playMatch(one, user(1), 1, sweep(one));
+  expect(r).toMatchObject({ sweptOn: 1, streak: { cur: 1, best: 1 } });
+  expect((await playMatch(one, user(1), 1, sweep(one))).streak).toEqual({ cur: 1, best: 1 }); // idempotent
 });

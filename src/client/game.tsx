@@ -41,6 +41,8 @@ export const App = () => {
   const [stats, setStats] = useState<DayStats | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [shared, setShared] = useState<'' | 'loading' | 'posting' | 'posted' | 'failed'>('');
+  /** Opt-in streak flair: the player's own tap is the consent for this one write. */
+  const [flair, setFlair] = useState<'' | 'setting' | 'kept' | 'failed' | { text: string }>('');
 
   useEffect(() => {
     trpc.daily.get
@@ -109,17 +111,8 @@ export const App = () => {
       played={day.matches}
       onMatch={onMatch}
       heat={stats?.taps ?? null}
+      veteran={day.streak != null}
     >
-      {streak && (
-        <p className="fuse-streak">
-          <Avatar src={day.avatar} />
-          Streak {streak.cur} · best {streak.best}
-        </p>
-      )}
-      {last?.flair && <p className="fuse-flair">Your flair here is now “{last.flair}”.</p>}
-      {sweptOn != null && day.week && <WeekCard week={day.week} date={day.date} sweptOn={sweptOn} />}
-      {stats && <Stats stats={stats} mine={sweptOn} />}
-      {sweptOn != null && day.tomorrow && day.date === utcDate && <p className="fuse-teaser">{teaser(day.tomorrow)}</p>}
       {last?.firstSweeper && <p className="fuse-first">First sweep of the day. That was you.</p>}
       {day.signedIn && sweptOn != null && (
         <>
@@ -176,6 +169,39 @@ export const App = () => {
           {shared === 'failed' && <p role="status">Couldn't {preview ? 'post your comment' : 'load your score'}. Try again.</p>}
         </>
       )}
+      {streak && (
+        <p className="fuse-streak">
+          <Avatar src={day.avatar} />
+          Streak {streak.cur} · best {streak.best}
+        </p>
+      )}
+      {streak && day.signedIn && sweptOn != null && day.date === utcDate && (
+        typeof flair === 'object' ? (
+          <p className="fuse-flair">Your flair here is now “{flair.text}”.</p>
+        ) : flair === 'kept' ? (
+          <p className="fuse-flair">You already have a flair here, so Salyut left it as it is.</p>
+        ) : (
+          <>
+            <button
+              className="link"
+              disabled={flair === 'setting'}
+              onClick={() => {
+                setFlair('setting');
+                trpc.flair.set
+                  .mutate()
+                  .then((text) => setFlair(text ? { text } : 'kept'))
+                  .catch(() => setFlair('failed'));
+              }}
+            >
+              Show my {streak.cur}-day streak as my flair here
+            </button>
+            {flair === 'failed' && <p role="status">Couldn't set your flair. Try again.</p>}
+          </>
+        )
+      )}
+      {sweptOn != null && day.week && <WeekCard week={day.week} date={day.date} sweptOn={sweptOn} />}
+      {stats && <Stats stats={stats} mine={sweptOn} />}
+      {sweptOn != null && day.tomorrow && day.date === utcDate && <p className="fuse-teaser">{teaser(day.tomorrow)}</p>}
     </FuseGame>
   );
 };

@@ -29,3 +29,22 @@ export const setPref = (k: keyof Prefs, v: boolean): void => {
     /* storage blocked: lasts for this session only */
   }
 };
+
+const GUIDE_KEY = 'fuse.finishedOnce';
+
+/** A player who has never finished a day gets the piece guide open. */
+export const isNewPlayer = (): boolean => {
+  try {
+    return localStorage.getItem(GUIDE_KEY) === null;
+  } catch {
+    return true; // unknown: show the guide
+  }
+};
+
+export const markFinished = (): void => {
+  try {
+    localStorage.setItem(GUIDE_KEY, '1');
+  } catch {
+    /* storage blocked */
+  }
+};

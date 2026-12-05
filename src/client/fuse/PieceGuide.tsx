@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { inBlast, type Kind } from '../../shared/fuse/board';
 import { Stage } from './stage';
 
@@ -26,12 +26,13 @@ function Reach({ k, color }: { k: Kind; color: string }) {
 }
 
 /** Collapsed "Piece guide": each piece's blast on a 7x7 grid, plus the damp rule. Mirrors board.ts inBlast. */
-export function PieceGuide() {
+export function PieceGuide({ defaultOpen = false }: { defaultOpen?: boolean }) {
+  const [open] = useState(defaultOpen);
   const icons = useMemo(() => Object.fromEntries(
     PIECES.map(({ k }) => [k, Stage.pieceIcon(k, 28)]),
   ) as Record<Kind, string>, []);
   return (
-    <details className="fuse-guide">
+    <details className="fuse-guide" open={open}>
       <summary>Piece guide</summary>
       <ul role="list">
         {PIECES.map((p) => (

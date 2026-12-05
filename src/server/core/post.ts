@@ -19,7 +19,8 @@ export async function createDailyPost(date: string): Promise<string> {
   for (let attempt = 0; attempt < 30; attempt++) {
     let value = await redis.get(key);
     if (!value) {
-      await redis.set(key, claim, { nx: true });
+      // A lease, not a lock: a worker that dies mid-post frees the date after five minutes.
+      await redis.set(key, claim, { nx: true, expiration: new Date(Date.now() + 300_000) });
       value = await redis.get(key);
     }
     if (value?.startsWith('t3_')) return value;

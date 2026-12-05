@@ -17,7 +17,7 @@ const mine: MyDay | null = !kind ? null : {
   sweptOn: kind === 'swept' ? 2 : kind === 'miss' ? 0 : null,
   streak: kind === 'open' ? null : { cur: 4, best: 6 },
 };
-const stats: DayStats = { date: day.date, plays: 1840, players: 1210, anon: 95, hist: [412, 288, 351, 254], taps: [], firstSweeper: 'spark_kid', firstAvatar: null };
+const stats: DayStats = { date: day.date, plays: 1840, players: 1210, anon: 95, hist: [412, 288, 351, 254], taps: [], firstSweeper: 'spark_kid', firstAvatar: null, sweepers: [], sweeperCount: 1051, sparks: board.sparks, pieces: n };
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const nextDate = new Date(Date.parse(day.date + 'T00:00:00Z') + 864e5);

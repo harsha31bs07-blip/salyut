@@ -3,7 +3,7 @@ import { context, reddit } from '@devvit/web/server';
 import { z } from 'zod';
 import { transformer } from '../shared/transformer';
 import type { Context } from './context';
-import { dailyGet, dayFor, dayStats, myDay, playMatch, PlayError, postDate, recap, scoreComment, shareScore, type Day, type Who } from './core/fuse';
+import { dailyGet, dayFor, dayStats, flairMine, myDay, playMatch, PlayError, postDate, recap, scoreComment, shareScore, type Day, type Who } from './core/fuse';
 
 const t = initTRPC.context<Context>().create({ transformer });
 
@@ -53,8 +53,21 @@ export const appRouter = t.router({
         }
       }),
   }),
+  flair: t.router({
+    /** Opt-in: set the caller's streak flair in this subreddit. Null when a flair they or the mods chose is kept. */
+    set: publicProcedure.mutation(async () => {
+      try {
+        return await flairMine(await postDay(), await who());
+      } catch (e) {
+        if (e instanceof PlayError) throw new TRPCError({ code: 'BAD_REQUEST', message: e.message });
+        throw e;
+      }
+    }),
+  }),
   stats: t.router({
-    get: publicProcedure.query(async () => dayStats(await postDay())),
+    get: publicProcedure
+      .input(z.object({ roster: z.boolean() }).optional())
+      .query(async ({ input }) => dayStats(await postDay(), { roster: input?.roster ?? true })),
     /** The caller's own day, for the splash (no play counted). */
     mine: publicProcedure.query(async () => myDay(await postDay(), await who())),
     recap: publicProcedure.query(async () => recap(await postDay(), await who())),

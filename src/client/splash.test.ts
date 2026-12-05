@@ -35,7 +35,7 @@ describe('Splash', () => {
     await import('./splash');
     await vi.advanceTimersByTimeAsync(2700);
     expect(plays[0]).toEqual(DEMO_SCRIPT[0]);
-    const play = Array.from(document.querySelectorAll('button')).find((b) => /light today/i.test(b.textContent ?? ''));
+    const play = Array.from(document.querySelectorAll('button')).find((b) => /light (today|this)/i.test(b.textContent ?? ''));
     expect(play).toBeTruthy();
     play!.click();
     expect(requestExpandedModeMock).toHaveBeenCalledTimes(1);

@@ -3,7 +3,7 @@ import { context, reddit, redis, type Comment } from '@devvit/web/server';
 import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
-import type { DailyGet, DayStats, MatchPlay, MyDay, PlayedMatch, Recap, Streak, Tomorrow } from '../../shared/api';
+import type { DailyGet, DayStats, MatchPlay, MyDay, PlayedMatch, Recap, Streak, Sweeper, Tomorrow } from '../../shared/api';
 import { GAME_NAME, MATCHES } from '../../shared/api';
 import { summary, toResult } from '../../shared/fuse/result';
 
@@ -78,6 +78,10 @@ const k = {
   hist: (d: string) => `hist:${d}`,
   taps: (d: string) => `taps:${d}`,
   first: (d: string) => `first:${d}`,
+  /** Sweep order: a counter (1 = first sweep), zset userId -> place, hash userId -> {name, on, avatar}. */
+  sweepSeq: (d: string) => `sweepn:${d}`,
+  sweepOrder: (d: string) => `sweepers:${d}`,
+  sweepWho: (d: string) => `sweeper:${d}`,
   avatar: (u: string) => `avatar:${u}`,
   streak: (u: string) => `streak:${u}`,
 };
@@ -142,7 +146,6 @@ export async function playMatch(day: Day, who: Who, no: number, starts: number[]
     sweptOn,
     firstSweeper,
     streak,
-    flair: null,
   });
 
   if (!who.userId) {
@@ -158,8 +161,13 @@ export async function playMatch(day: Day, who: Who, no: number, starts: number[]
   if (prev.length >= no) {
     // A retry of a match already on record: answer from the record, change nothing.
     const m = prev[no - 1]!;
+    // Other starts mean another tab played this match first: refuse, so the client reloads the recorded day
+    // instead of showing this tap with the other tab's result.
+    if (m.starts.join() !== s.join()) throw new PlayError('match already played');
     const done = await redis.hGet(k.done(day.date), uid);
-    return { ...result(done == null ? null : Number(done), false, await getStreak(uid)), count: m.count, swept: m.count === n };
+    // A finished day whose first save died before the streak: bumpStreak is idempotent, so the retry repairs it.
+    const streak = done == null ? await getStreak(uid) : await bumpStreak(uid, day.date);
+    return { ...result(done == null ? null : Number(done), false, streak), count: m.count, swept: m.count === n };
   }
   if (prev.length !== no - 1) throw new PlayError('play matches in order');
   if (prev.some((m) => m.count === n)) throw new PlayError('already swept');
@@ -181,15 +189,51 @@ export async function playMatch(day: Day, who: Who, no: number, starts: number[]
   await redis.expire(k.done(day.date), RETENTION_SECONDS);
   await redis.hIncrBy(k.hist(day.date), String(sweptOn), 1);
   await redis.expire(k.hist(day.date), RETENTION_SECONDS);
-  const firstSweeper = swept && (await redis.hSetNX(k.first(day.date), 'name', who.username ?? 'someone')) === 1;
+  // One atomic counter orders the sweeps, so first place and the "Swept today" list always agree. hSetNX keeps a
+  // first sweeper recorded before this counter existed.
+  const place = swept ? await redis.incrBy(k.sweepSeq(day.date), 1) : 0;
+  if (place) await redis.expire(k.sweepSeq(day.date), RETENTION_SECONDS);
+  const firstSweeper = place === 1 && (await redis.hSetNX(k.first(day.date), 'name', who.username ?? 'someone')) === 1;
+  let avatar: string | null = null;
   if (firstSweeper) {
-    const avatar = who.username ? await avatarOf(uid, who.username) : null;
-    if (avatar) await redis.hSet(k.first(day.date), { avatar });
     await redis.expire(k.first(day.date), RETENTION_SECONDS);
-  }
+    avatar = who.username ? await avatarOf(uid, who.username) : null;
+    if (avatar) await redis.hSet(k.first(day.date), { avatar });
+  } else if (place) avatar = await cachedAvatar(uid); // never call Reddit on the save path
+  if (place && who.username) await addSweeper(day.date, uid, place, { name: who.username, on: sweptOn, avatar });
   const streak = await bumpStreak(uid, day.date);
-  const flair = who.username ? await setStreakFlair(who.username, streak) : null;
-  return { ...result(sweptOn, firstSweeper, streak), flair };
+  return result(sweptOn, firstSweeper, streak);
+}
+
+/** How many sweepers the result shows by name. */
+export const SWEEPERS_SHOWN = 8;
+
+async function addSweeper(date: string, uid: string, place: number, entry: Sweeper): Promise<void> {
+  // Only reached once per user and day (behind the done hSetNX). Each key gets its expiry right after its write.
+  await redis.hSet(k.sweepWho(date), { [uid]: JSON.stringify(entry) });
+  await redis.expire(k.sweepWho(date), RETENTION_SECONDS);
+  await redis.zAdd(k.sweepOrder(date), { member: uid, score: place });
+  await redis.expire(k.sweepOrder(date), RETENTION_SECONDS);
+}
+
+/** The snoovatar URL already cached by dailyGet, without asking Reddit. */
+async function cachedAvatar(userId: string): Promise<string | null> {
+  return (await redis.get(k.avatar(userId))) || null;
+}
+
+async function sweepersOf(date: string): Promise<Sweeper[]> {
+  const order = await redis.zRange(k.sweepOrder(date), 0, SWEEPERS_SHOWN - 1, { by: 'rank' });
+  if (!order.length) return [];
+  const rows = await redis.hMGet(k.sweepWho(date), order.map((o) => o.member));
+  const sweepers = rows.flatMap((r) => {
+    if (!r) return [];
+    try {
+      return [JSON.parse(r) as Sweeper];
+    } catch {
+      return [];
+    }
+  });
+  return sweepers;
 }
 
 /** The user's snoovatar URL, cached a day. Null when they have none or Reddit does not answer. */
@@ -212,25 +256,40 @@ export async function avatarOf(userId: string, username: string): Promise<string
 
 export const FLAIR_PREFIX = `🎆 ${GAME_NAME}`;
 export const flairText = (s: Streak): string => `${FLAIR_PREFIX} · ${s.cur}-day streak`;
+/** Exactly a flair this app set (a mod's "🎆 Salyut Champion" is not ours). */
+const OURS = new RegExp(`^${FLAIR_PREFIX} · \\d+-day streak$`);
+
+/** Opt-in only: the player taps "Show my streak as flair". Needs a finished current day (a live streak). */
+export async function flairMine(day: Day, who: Who): Promise<string | null> {
+  if (!who.userId || !who.username) throw new PlayError('log in to set flair');
+  const streak = await getStreak(who.userId, day.date);
+  if (!streak) throw new PlayError('finish a day first');
+  const text = await setStreakFlair(who.username, streak);
+  if (text === false) throw new Error('flair not set'); // client shows "try again"
+  return text;
+}
 
 /**
  * Sets the player's user flair to their streak on this subreddit. Never replaces a flair the player
  * or the mods chose: only an empty flair or our own is overwritten. Best effort: returns null on any failure.
  */
-export async function setStreakFlair(username: string, streak: Streak): Promise<string | null> {
+/** The flair text set, null when a flair the player or mods chose was kept, false when Reddit failed. */
+export async function setStreakFlair(username: string, streak: Streak): Promise<string | null | false> {
   const text = flairText(streak);
   try {
     const subredditName = context.subredditName;
-    if (!subredditName) return null;
-    const sub = await reddit.getSubredditByName(subredditName);
-    const { users } = await sub.getUserFlair({ usernames: [username] });
-    const now = users[0]?.flairText ?? '';
-    if (now && !now.startsWith(FLAIR_PREFIX)) return null;
+    if (!subredditName) return false;
+    // User.getUserFlairBySubreddit handles "no flair yet" (Subreddit.getUserFlair throws on an empty list).
+    const user = await reddit.getUserByUsername(username);
+    if (!user) return false;
+    const flair = await user.getUserFlairBySubreddit(subredditName);
+    const now = flair?.flairText ?? '';
+    if (now ? !OURS.test(now) : !!flair?.flairCssClass) return null; // a chosen flair, even a style-only one
     if (now !== text) await reddit.setUserFlair({ subredditName, username, text, backgroundColor: '#b5432f', textColor: 'light' });
     return text;
   } catch (e) {
     console.error('streak flair not set', e);
-    return null;
+    return false;
   }
 }
 
@@ -240,8 +299,16 @@ export async function setStreakFlair(username: string, streak: Streak): Promise<
  */
 export async function bumpStreak(userId: string, date: string): Promise<Streak> {
   const key = k.streak(userId);
-  for (let tries = 0; tries < 3; tries++) {
-    const tx = await redis.watch(key);
+  for (let tries = 0; tries < 6; tries++) {
+    // Jittered backoff: many judges finishing at once contend for transactions (Devvit caps concurrent ones).
+    if (tries) await new Promise((r) => setTimeout(r, 20 + Math.random() * 60 * tries));
+    let tx: Awaited<ReturnType<typeof redis.watch>>;
+    try {
+      tx = await redis.watch(key);
+    } catch (e) {
+      if (tries === 5) throw e;
+      continue;
+    }
     const s = await redis.hGetAll(key);
     const last = s.last ?? '';
     let cur = Number(s.cur ?? 0);
@@ -319,7 +386,8 @@ export async function shareScore(day: Day, userId: string, postId: `t3_${string}
   return { id };
 }
 
-export async function dayStats(day: Day): Promise<DayStats> {
+/** `roster: false` skips the "Swept today" read for callers that drop it (yesterday's recap). */
+export async function dayStats(day: Day, { roster = true } = {}): Promise<DayStats> {
   const [plays, anon, players, hist, taps, first] = await Promise.all([
     redis.get(k.plays(day.date)),
     redis.get(k.anon(day.date)),
@@ -328,23 +396,31 @@ export async function dayStats(day: Day): Promise<DayStats> {
     redis.hGetAll(k.taps(day.date)),
     redis.hGetAll(k.first(day.date)),
   ]);
+  const sweepers = roster ? await sweepersOf(day.date) : [];
+  const h = [0, 1, 2, 3].map((i) => Number(hist[i] ?? 0)) as DayStats['hist'];
   return {
     date: day.date,
     plays: Number(plays ?? 0),
     players,
     anon: Number(anon ?? 0),
-    hist: [0, 1, 2, 3].map((i) => Number(hist[i] ?? 0)) as DayStats['hist'],
+    hist: h,
     taps: day.board.pieces.map((_, i) => Number(taps[i] ?? 0)),
     firstSweeper: first.name ?? null,
     firstAvatar: first.avatar ?? null,
+    sweepers,
+    // From the histogram, so sweeps from before the list existed (or without a username) still count as "+N more".
+    sweeperCount: h[1] + h[2] + h[3],
+    sparks: day.board.sparks,
+    pieces: day.board.pieces.length,
   };
 }
 
 async function yesterdayRecap(day: Day): Promise<Recap['yesterday']> {
   const previous = dayFor(addDays(day.date, -1));
   if (!previous) return null;
-  const stats = await dayStats(previous);
-  const players = stats.players + stats.anon;
+  const stats = await dayStats(previous, { roster: false });
+  // Signed-in finishers only: the sweep counts (hist) never include logged-out players.
+  const players = stats.players;
   if (!players) return null;
   const swept = stats.hist[1] + stats.hist[2] + stats.hist[3];
   return { number: previous.number, players, sweptPct: Math.round(100 * swept / players), firstSweeper: stats.firstSweeper, firstAvatar: stats.firstAvatar };

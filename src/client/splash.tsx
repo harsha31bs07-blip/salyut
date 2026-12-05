@@ -93,7 +93,7 @@ export const Splash = () => {
   useDemo(slot, canvas, mine);
   useEffect(() => {
     trpc.stats.get
-      .query()
+      .query({ roster: false })
       .then(setStats)
       .catch(() => undefined);
     trpc.stats.mine
@@ -105,7 +105,8 @@ export const Splash = () => {
       .then(setRecap)
       .catch(() => undefined);
   }, []);
-  const done = stats ? stats.players + stats.anon : 0;
+  // Signed-in finishers, the same base as the swept count (logged-out players are never in it).
+  const done = stats ? stats.players : 0;
   const swept = stats ? stats.hist[1] + stats.hist[2] + stats.hist[3] : 0;
   const open = (e: MouseEvent) => requestExpandedMode(e.nativeEvent, 'game');
   const n = mine?.board.pieces.length ?? 1;
@@ -119,7 +120,7 @@ export const Splash = () => {
   const countdown = finished && !past && recap?.date === mine?.date && recap?.tomorrow != null;
   const yesterdayLine = yesterday && (
     <p className="fuse-live">
-      Yesterday #{yesterday.number}: {yesterday.players} played · {yesterday.sweptPct}% swept
+      {recap?.date === new Date().toISOString().slice(0, 10) ? 'Yesterday' : 'Board'} #{yesterday.number}: {yesterday.players} played · {yesterday.sweptPct}% swept
       {yesterday.firstSweeper && <> · first: <Avatar src={yesterday.firstAvatar} size={18} />u/{yesterday.firstSweeper}</>}
     </p>
   );
@@ -131,7 +132,7 @@ export const Splash = () => {
           {mine.sweptOn ? `Swept on match ${mine.sweptOn}` : finished ? `No sweep · best ${best}/${n}` : `Match ${mine.matches.length} lit ${mine.matches.at(-1)!.count}/${n}`}
         </p>
         <p className="fuse-rule">
-          {finished ? (mine.streak ? `Streak ${mine.streak.cur} · best ${mine.streak.best}` : past ? 'Your print of this board' : "Your print of today's board") : `${MATCHES - mine.matches.length} ${MATCHES - mine.matches.length === 1 ? 'match' : 'matches'} left`}
+          {finished ? (mine.streak ? `Streak ${mine.streak.cur} · best ${mine.streak.best}` : past ? 'Your print of this board' : "Your print of today's board") : `${MATCHES - mine.matches.length} ${MATCHES - mine.matches.length === 1 ? 'match' : 'matches'} left${mine.board.sparks === 2 ? ' · pick two pieces' : ''}`}
         </p>
         <div className="fuse-demo" ref={slot} onClick={open} aria-hidden="true">
           <canvas ref={canvas} className="fuse-canvas" />
@@ -147,16 +148,26 @@ export const Splash = () => {
         {finished && yesterdayLine}
       </div>
     );
+  /** A newcomer on an older day's post (e.g. a judge on the demo post): no "today". */
+  const oldBoard = stats != null && stats.date !== new Date().toISOString().slice(0, 10);
   return (
     <div className="fuse fuse-splash">
       <h1>{GAME_NAME}</h1>
-      <p className="fuse-tag fuse-tagline">One match. Make it count.</p>
-      <p className="fuse-rule">{streak && recap?.date === new Date().toISOString().slice(0, 10) ? `Streak ${streak.cur} · finish today to keep it` : 'Light one piece. Clear the board.'}</p>
+      <p className="fuse-tag fuse-tagline">{!stats ? 'Three matches. Make them count.' : stats.sparks === 2 ? `Two sparks${oldBoard ? '' : ' today'}. Make them count.` : 'One spark. Make it count.'}</p>
+      <p className="fuse-rule">
+        {streak && recap?.date === new Date().toISOString().slice(0, 10)
+          ? `Streak ${streak.cur} · finish today to keep it`
+          : !stats
+            ? 'One chain. Clear the board.'
+            : stats.sparks === 2
+              ? `Pick two pieces to light together. Clear all ${stats.pieces}.`
+              : 'Light one piece. Clear the board.'}
+      </p>
       <div className="fuse-demo" ref={slot} onClick={open} aria-hidden="true">
         <canvas ref={canvas} className="fuse-canvas" />
       </div>
       <button className="fuse-play" onClick={open}>
-        Light today's board
+        {stats && !oldBoard ? "Light today's board" : 'Light this board'}
       </button>
       <p className="fuse-live">
         {stats && done > 0 ? (
@@ -164,7 +175,7 @@ export const Splash = () => {
             {done} played · {swept} swept
             {stats.firstSweeper && <> · first: <Avatar src={stats.firstAvatar} size={18} />u/{stats.firstSweeper}</>}
           </>
-        ) : 'New board today. Be the first to sweep it.'}
+        ) : !stats ? '\u00a0' : oldBoard ? 'Be the first to sweep it.' : 'New board today. Be the first to sweep it.'}
       </p>
       {yesterdayLine}
     </div>

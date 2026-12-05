@@ -78,8 +78,6 @@ export interface MatchPlay {
   /** This match was the first sweep of the day on the whole subreddit. */
   firstSweeper: boolean;
   streak: Streak | null;
-  /** User flair text set on this subreddit when this match ended the day (null if not set). */
-  flair: string | null;
 }
 
 export interface DayStats {
@@ -96,4 +94,18 @@ export interface DayStats {
   firstSweeper: string | null;
   /** Snoovatar URL of the first sweeper, if they have one. */
   firstAvatar: string | null;
+  /** Logged-in sweepers in the order they swept (first few only). */
+  sweepers: Sweeper[];
+  /** All logged-in sweepers today. */
+  sweeperCount: number;
+  /** Today's mode, so the feed can explain the first move (no positions). */
+  sparks: 1 | 2;
+  pieces: number;
+}
+
+export interface Sweeper {
+  name: string;
+  /** Match that swept (1..3). */
+  on: number;
+  avatar: string | null;
 }

@@ -75,6 +75,56 @@ describe('Stage', () => {
     expect(onResult).not.toHaveBeenCalled();
   });
 
+  it('a press that travels (a scroll) never fires; a still tap still does', () => {
+    const [idx] = DEMO_SCRIPT[0]!;
+    const piece = DEMO_BOARD.pieces[idx!]!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, DEMO_BOARD.w * 20, DEMO_BOARD.h * 20));
+    const x = piece.x * 20 + 10;
+    const y = piece.y * 20 + 10;
+    canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: x, clientY: y }));
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y + 30 }));
+    canvas.dispatchEvent(new MouseEvent('pointerup'));
+    expect(onFire).not.toHaveBeenCalled();
+    canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: x, clientY: y }));
+    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: x + 3, clientY: y + 2 })); // jitter
+    canvas.dispatchEvent(new MouseEvent('pointerup'));
+    expect(onFire).toHaveBeenCalledExactlyOnceWith([idx]);
+  });
+
+  it('a right click never spends a match; a left click does', () => {
+    const [idx] = DEMO_SCRIPT[0]!;
+    const piece = DEMO_BOARD.pieces[idx!]!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, DEMO_BOARD.w * 20, DEMO_BOARD.h * 20));
+    const click = (button: number) => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        const e = new MouseEvent(type, { clientX: piece.x * 20 + 10, clientY: piece.y * 20 + 10, button });
+        Object.defineProperty(e, 'pointerType', { value: 'mouse' });
+        canvas.dispatchEvent(e);
+      }
+    };
+    click(2);
+    expect(onFire).not.toHaveBeenCalled();
+    click(0);
+    expect(onFire).toHaveBeenCalledExactlyOnceWith([idx]);
+  });
+
+  it('a second finger is ignored: lifting it neither fires nor steals the first press', () => {
+    const [ia, ib] = [DEMO_SCRIPT[0]![0]!, DEMO_BOARD.pieces.findIndex((_, i) => i !== DEMO_SCRIPT[0]![0])];
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, DEMO_BOARD.w * 20, DEMO_BOARD.h * 20));
+    const ev = (type: string, i: number, pointerId: number) => {
+      const p = DEMO_BOARD.pieces[i]!;
+      const e = new MouseEvent(type, { clientX: p.x * 20 + 10, clientY: p.y * 20 + 10 });
+      Object.defineProperty(e, 'pointerId', { value: pointerId });
+      canvas.dispatchEvent(e);
+    };
+    ev('pointerdown', ia, 1);
+    ev('pointerdown', ib, 2);
+    ev('pointerup', ib, 2);
+    expect(onFire).not.toHaveBeenCalled();
+    ev('pointerup', ia, 1);
+    expect(onFire).toHaveBeenCalledExactlyOnceWith([ia]);
+  });
+
   it.each([0, 1300])('clears the rewind when reset %i ms after the miss', (delay) => {
     stage.play(DEMO_SCRIPT[0]!);
     step(50);

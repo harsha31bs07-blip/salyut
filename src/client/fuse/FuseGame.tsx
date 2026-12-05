@@ -1,11 +1,11 @@
 // Fuse game screen: React chrome around the canvas Stage.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Board } from '../../shared/fuse/index';
+import { run, solve, type Board } from '../../shared/fuse/index';
 import { MATCHES, type PlayedMatch } from '../../shared/api';
 import { summary, toResult, type FuseResult } from './result';
 import { isMuted, setMuted, unlockAudio } from './audio';
 import { unlockHaptics } from './haptics';
-import { getPrefs, setPref, type Prefs } from './prefs';
+import { getPrefs, isNewPlayer, markFinished, setPref, type Prefs } from './prefs';
 import { Stage, type MatchResult } from './stage';
 import { PieceGuide } from './PieceGuide';
 import './fuse.css';
@@ -23,9 +23,14 @@ export interface FuseGameProps {
   heat?: number[] | null;
   /** Extra content under the result (stats, share). */
   children?: ReactNode;
+  /** The player has finished a day before (server history), so the piece guide starts closed. */
+  veteran?: boolean;
 }
 
-export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat, children }: FuseGameProps) {
+const RULED_TIP = 'Faded pieces already lit, so none of them is the sweep.';
+const toGo = (left: number) => (left === 1 ? 'last match' : `${left} matches to go`);
+
+export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat, children, veteran }: FuseGameProps) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<Stage | null>(null);
@@ -33,15 +38,35 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
   const [practice, setPractice] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [armed, setArmed] = useState(0);
-  const [msg, setMsg] = useState('');
+  // Reopened mid-day after a miss: say again what the faded pieces mean.
+  const [msg, setMsg] = useState(() =>
+    board.sparks === 1 && matches.length && !summary(matches) ? `${toGo(MATCHES - matches.length)} · ${RULED_TIP}` : '',
+  );
   const [muted, setMute] = useState(isMuted());
   const [done, setDone] = useState<FuseResult | null>(() => summary(matches));
   const [copyStatus, setCopyStatus] = useState<'' | 'copying' | 'copied' | 'failed'>('');
   const [showHeat, setShowHeat] = useState(false);
+  /** "Show me a sweep": idle, waiting for the board to settle, playing, or done. */
+  const [replay, setReplay] = useState<'' | 'queued' | 'playing' | 'shown'>('');
+  const replayRef = useRef<number[] | null>(null);
+  const resultRef = useRef<HTMLElement>(null);
+  /** The delayed scroll to the result; cancelled when the player picks replay or practice first. */
+  const resultTimer = useRef(0);
+  /** The heatmap the stage should show; reapplied after a rewind's reset() cleared it. */
+  const heatShown = useRef<number[] | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(getPrefs);
   const [opts, setOpts] = useState(false);
+  // Idempotent, so StrictMode's double call is harmless: a day finished before (any device) counts as seen.
+  const [newPlayer, setNewPlayer] = useState(() => (summary(matches) || veteran ? (markFinished(), false) : isNewPlayer()));
   const state = useRef({ matches, practice });
   const pending = useRef<Promise<boolean> | null>(null);
+
+  /** Brings the score and share actions up when they sit below the fold (phones). */
+  const scrollToResult = () => {
+    const el = resultRef.current;
+    if (el && el.getBoundingClientRect().top > window.innerHeight - 80)
+      el.scrollIntoView({ block: 'start', behavior: getPrefs().motion ? 'auto' : 'smooth' });
+  };
 
   const onFire = useCallback((starts: number[]) => {
     const s = stage.current;
@@ -55,6 +80,11 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
 
   const onResult = useCallback(
     (r: MatchResult) => {
+      if (replayRef.current) {
+        replayRef.current = null;
+        window.setTimeout(() => setReplay('shown'), 700); // after the SWEPT stamp lands
+        return;
+      }
       if (state.current.practice) {
         setMsg(r.swept ? 'Swept. Nice find.' : `${r.n - r.count} still standing. Try another piece.`);
         return;
@@ -69,12 +99,19 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
         const res = summary(all);
         s.locked = res !== null;
         if (res) {
+          markFinished();
+          setNewPlayer(false);
           setDone(res);
+          // After the stamp lands, bring the score and share actions up if they sit below the fold (phones).
+          resultTimer.current = window.setTimeout(scrollToResult, 1400);
           onDone?.(res, all);
-        } else setMsg(`${r.n - r.count} still standing · ${MATCHES - all.length === 1 ? 'last match' : `${MATCHES - all.length} matches to go`}`);
+        } else
+          setMsg(
+            `${r.n - r.count} still standing · ${toGo(MATCHES - all.length)}` + (board.sparks === 1 ? `. ${RULED_TIP}` : ''),
+          );
       });
     },
-    [onDone],
+    [onDone, board],
   );
 
   useEffect(() => {
@@ -82,7 +119,15 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
       onArmed: (a) => setArmed(a.length),
       onFire,
       onResult,
-      onReady: () => undefined,
+      onReady: () => {
+        // a replay tapped while the last miss was still rewinding starts now
+        const st = stage.current;
+        if (replayRef.current && st && !st.busy) {
+          st.reset();
+          st.play(replayRef.current);
+          setReplay('playing');
+        } else if (st && heatShown.current) st.showHeat(heatShown.current); // toggled on while the last miss rewound
+      },
     });
     s.stampText = 'SWEPT';
     s.locked = !state.current.practice && summary(state.current.matches) !== null;
@@ -113,9 +158,22 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
     setPrefs({ ...prefs, [k]: !prefs[k] });
   };
 
+  // One spark: a failed chain that lit the winner would have swept, so every piece it lit is ruled out.
   useEffect(() => {
-    stage.current?.showHeat(showHeat && done && !practice ? (heat ?? null) : null);
+    stage.current?.setRuledOut(
+      board.sparks === 1 && !done ? matches.filter((m) => !m.swept).flatMap((m) => run(board, m.starts).waves.flat()) : [],
+    );
+  }, [board, matches, done, onFire, onResult]);
+
+  useEffect(() => {
+    heatShown.current = showHeat && done && !practice ? (heat ?? null) : null;
+    stage.current?.showHeat(heatShown.current);
   }, [showHeat, heat, done, practice]);
+  // Reopened after finishing ("See the results"): open at the score, not on the locked board.
+  useEffect(() => {
+    if (summary(state.current.matches)) resultTimer.current = window.setTimeout(scrollToResult, 300);
+    return () => clearTimeout(resultTimer.current);
+  }, []);
 
   const used = matches.length;
   const left = MATCHES - used;
@@ -124,7 +182,7 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
     : board.sparks === 2
       ? armed === 1
         ? 'Now pick the second piece.'
-        : 'Pick two pieces to light together.'
+        : 'Pick two pieces to light together. Hold one to see its blast.'
       : 'Tap a piece to light it. Hold to see its blast.';
 
   const share = done
@@ -166,7 +224,8 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
           </button>
           <button
             className="fuse-icon"
-            aria-label={muted ? 'Sound off' : 'Sound on'}
+            aria-label="Sound"
+            aria-pressed={!muted}
             onClick={() => {
               setMuted(!muted);
               setMute(!muted);
@@ -189,11 +248,16 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
           </label>
         </div>
       )}
-      <canvas ref={canvas} className="fuse-canvas" />
-      {saveFailed ? <p className="fuse-msg" role="status">Couldn't save this match. Reload to continue.</p> : !done && <p className="fuse-msg">{msg || hint}</p>}
-      {!done && !saveFailed && <PieceGuide />}
+      <canvas
+        ref={canvas}
+        className="fuse-canvas"
+        role="img"
+        aria-label={`${title}: a ${board.w} by ${board.h} board with ${board.pieces.length} pieces, ${board.sparks === 2 ? 'two sparks: light two pieces together' : 'one spark'}. Mouse or touch to play.`}
+      />
+      {saveFailed ? <p className="fuse-msg" role="status">Couldn't save this match. Reload to continue.</p> : !done && <p className="fuse-msg" role="status" aria-live="polite">{(armed === 1 ? hint : msg) || hint}</p>}
+      {!done && !saveFailed && <PieceGuide defaultOpen={newPlayer} />}
       {(done || practice) && (
-        <section className="fuse-result">
+        <section className="fuse-result" ref={resultRef}>
           {done && (
             <>
               <div className="fuse-card">
@@ -213,15 +277,38 @@ export function FuseGame({ board, title, subtitle, played, onMatch, onDone, heat
             </>
           )}
           {children}
-          {done && heat?.some((n) => n > 0) && (
+          {replay === 'queued' || replay === 'playing' ? <p className="fuse-msg" role="status">Here is one sweep…</p> : null}
+          {done && heat?.some((n) => n > 0) && replay !== 'queued' && replay !== 'playing' && (
             <button className="link" onClick={() => setShowHeat(!showHeat)}>
               {showHeat ? 'Hide the heatmap' : 'See where Reddit lit first'}
             </button>
           )}
-          {done && !practice && (
+          {done && !done.swept && !practice && !replay && (
             <button
               className="link"
               onClick={() => {
+                // The scored day is over: replay one real sweep. No save; onResult sees replayRef and stops there.
+                const s = stage.current;
+                const w = solve(board).sweeps[0];
+                if (!s || !w) return;
+                setShowHeat(false);
+                clearTimeout(resultTimer.current);
+                replayRef.current = w;
+                canvas.current?.scrollIntoView({ block: 'nearest', behavior: prefs.motion ? 'auto' : 'smooth' });
+                if (s.busy) return setReplay('queued'); // onReady plays it
+                s.reset();
+                s.play(w);
+                setReplay('playing');
+              }}
+            >
+              Show me a sweep
+            </button>
+          )}
+          {done && !practice && replay !== 'queued' && replay !== 'playing' && (
+            <button
+              className="link"
+              onClick={() => {
+                clearTimeout(resultTimer.current);
                 state.current.practice = true;
                 setPractice(true);
                 setDone(null);

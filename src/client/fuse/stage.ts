@@ -56,6 +56,10 @@ const DARK: Theme = DAYLIGHT;
 const RAY_DIRECTIONS = [[-1, 0], [1, 0], [0, -1], [0, 1]] as const;
 const NO_DASH: number[] = [];
 const PREVIEW_DASH = [4, 5];
+/** Pointer travel (CSS px) that turns a press into a scroll. */
+const DRAG_PX = 10;
+/** Opacity of a piece a failed match already lit (it cannot be the one-spark sweep). */
+const RULED_ALPHA = 0.35;
 const DAMP_DASH = [4, 4];
 const DUD_DASH = [3, 4];
 
@@ -165,6 +169,8 @@ export class Stage {
   private preview = -1;
   private previewUntil = 0;
   private duds: number[] = [];
+  /** Pieces a failed scored match already lit (1 spark): they cannot be the sweep, so they are drawn faded. */
+  private ruled = new Set<number>();
   private anim: Anim | null = null;
   private particles: Particle[] = [];
   private shells: Shell[] = [];
@@ -196,7 +202,7 @@ export class Stage {
   private heatGone: Uint8Array | null = null;
   private boardFlash = 0;
   private raf = 0;
-  private press: { idx: number; timer: number; long: boolean } | null = null;
+  private press: { idx: number; timer: number; long: boolean; x: number; y: number; id: number } | null = null;
   private dead = false;
   locked = false;
   reduced = false;
@@ -228,6 +234,7 @@ export class Stage {
     this.noFlash = pr.flash;
     canvas.addEventListener('pointerdown', this.down);
     canvas.addEventListener('pointerup', this.up);
+    canvas.addEventListener('pointermove', this.move);
     canvas.addEventListener('pointercancel', this.cancel);
     canvas.addEventListener('pointerleave', this.cancel);
     canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
@@ -238,8 +245,10 @@ export class Stage {
     this.dead = true;
     cancelAnimationFrame(this.raf);
     clearTimeout(this.rewindTimer);
+    if (this.press) clearTimeout(this.press.timer);
     this.canvas.removeEventListener('pointerdown', this.down);
     this.canvas.removeEventListener('pointerup', this.up);
+    this.canvas.removeEventListener('pointermove', this.move);
     this.canvas.removeEventListener('pointercancel', this.cancel);
     this.canvas.removeEventListener('pointerleave', this.cancel);
   }
@@ -313,6 +322,12 @@ export class Stage {
   }
   private finaleUntil = 0;
 
+  /** Fade these pieces at rest (not while a chain runs or when armed); [] clears. Survives reset(). */
+  setRuledOut(ids: readonly number[]): void {
+    this.ruled = new Set(ids);
+    this.redraw = true;
+  }
+
   /** Fresh board for a new match (also used for practice). */
   reset(): void {
     clearTimeout(this.rewindTimer);
@@ -354,11 +369,12 @@ export class Stage {
   }
 
   private down = (ev: PointerEvent): void => {
-    if (this.locked || this.busy) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return; // a right or middle click never spends a match
+    if (this.locked || this.busy || this.press) return; // one finger at a time
     const idx = this.cellAt(ev);
     if (idx < 0) return;
     ev.preventDefault();
-    const press = { idx, long: false, timer: 0 };
+    const press = { idx, long: false, timer: 0, x: ev.clientX, y: ev.clientY, id: ev.pointerId };
     press.timer = window.setTimeout(() => {
       press.long = true;
       this.preview = idx;
@@ -368,10 +384,10 @@ export class Stage {
     this.press = press;
   };
 
-  private up = (): void => {
+  private up = (ev: PointerEvent): void => {
     const p = this.press;
+    if (!p || ev.pointerId !== p.id) return;
     this.press = null;
-    if (!p) return;
     clearTimeout(p.timer);
     if (p.long) {
       this.previewUntil = this.st + 900;
@@ -380,7 +396,25 @@ export class Stage {
     this.tap(p.idx);
   };
 
-  private cancel = (): void => {
+  /** A finger that travels is scrolling the page (touch-action: pan-y), not tapping: never spend a match on it. */
+  private move = (ev: PointerEvent): void => {
+    const p = this.press;
+    if (!p && ev.pointerType === 'mouse') {
+      // Desktop: a pointer cursor over pieces, and the blast preview on hover (touch keeps the long press).
+      const idx = this.locked || this.busy ? -1 : this.cellAt(ev);
+      this.canvas.style.cursor = idx >= 0 ? 'pointer' : 'default';
+      if (idx !== this.preview) {
+        this.preview = idx;
+        this.previewUntil = Infinity;
+        this.redraw = true;
+      }
+      return;
+    }
+    if (p && ev.pointerId === p.id && !p.long && Math.hypot(ev.clientX - p.x, ev.clientY - p.y) > DRAG_PX) this.cancel();
+  };
+
+  private cancel = (ev?: PointerEvent): void => {
+    if (ev && this.press && ev.pointerId !== this.press.id) return;
     if (this.press) clearTimeout(this.press.timer);
     this.press = null;
     this.preview = -1;
@@ -430,7 +464,10 @@ export class Stage {
     this.gone.fill(0);
     this.hit.fill(0);
     this.duds = [];
-    this.armed = [];
+    if (this.armed.length) {
+      this.armed = [];
+      this.hooks.onArmed([]);
+    }
     this.sctx.clearRect(0, 0, this.scorch.width, this.scorch.height);
     this.hasScorch = false;
     this.scorchAlpha = 1;
@@ -1194,7 +1231,9 @@ export class Stage {
     if (since < 320) breathe *= Math.max(0.05, easeOutBack(Math.max(0, since / 320)));
     const shiver = dud && !this.reduced ? Math.sin(now / 48 + i) * c * 0.025 : 0;
     const damp = p.damp && !this.hit[i];
+    const base = this.ruled.has(i) && !armed && !a && !this.rewind ? RULED_ALPHA : 1;
     ctx.save();
+    ctx.globalAlpha = base;
     ctx.translate(cx + shiver, cy + bob);
     ctx.scale(breathe * extra, breathe * extra);
     if (!this.reduced) {
@@ -1204,10 +1243,10 @@ export class Stage {
     const size = sprite.width / this.dpr;
     ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
     if (p.k !== 'star') {
-      ctx.globalAlpha = damp ? 0.78 : 1;
+      ctx.globalAlpha = (damp ? 0.78 : 1) * base;
       if (p.k === 'cracker') this.drawFuse(now, i);
       else this.drawRocketCaps(p.k === 'row', now, i);
-      ctx.globalAlpha = 1;
+      ctx.globalAlpha = base;
     }
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
