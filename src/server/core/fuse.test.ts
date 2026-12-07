@@ -6,7 +6,7 @@ import pack from '../fusepack.json';
 import { run, type Board } from '../../shared/fuse/board';
 import { addDays } from '../../shared/engine/pack';
 import { bumpStreak, dailyGet, dayFor, dayStats, flairMine, flairText, myDay, playMatch, PlayError, postDate, recap, setStreakFlair, shareScore, today, tomorrowOf, weekOf, type Day } from './fuse';
-import { createDailyPost, postTitle } from './post';
+import { createDailyPost, ensureTodayPost, postTitle } from './post';
 import { teaser } from '../../shared/api';
 
 const one = dayFor('2026-12-01')!; // sparks 1
@@ -231,6 +231,20 @@ test('daily post: one per date, mapped both ways', async () => {
   expect(submit).toHaveBeenCalledExactlyOnceWith({ id: a, text: 'Share your Salyut results here 👇', runAs: 'APP' });
   expect(distinguish).toHaveBeenCalledExactlyOnceWith(true);
   await expect(createDailyPost('2020-01-01')).rejects.toThrow();
+});
+
+test('opening an older post creates a missing today post once, never for today or the past', async () => {
+  mockScoreThread();
+  const submitPost = vi.spyOn(reddit, 'submitCustomPost');
+  const now = new Date('2026-12-03T09:00:00Z');
+  await ensureTodayPost('2026-12-03', now);
+  expect(submitPost).not.toHaveBeenCalled();
+  await Promise.all([ensureTodayPost('2026-12-01', now), ensureTodayPost('2026-12-02', now)]);
+  await ensureTodayPost('2026-12-01', now);
+  expect(submitPost).toHaveBeenCalledTimes(1);
+  expect(await redis.get('daypost:2026-12-03')).toMatch(/^t3_/);
+  await ensureTodayPost('2026-12-01', new Date('2020-01-01T00:00:00Z'));
+  expect(submitPost).toHaveBeenCalledTimes(1);
 });
 
 test('daily post opens the score thread with yesterday’s recap', async () => {

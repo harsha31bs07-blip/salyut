@@ -1,6 +1,6 @@
 import { context, reddit, redis } from '@devvit/web/server';
 import { GAME_NAME } from '../../shared/api';
-import { dayFor, scoreSticky } from './fuse';
+import { dayFor, scoreSticky, today } from './fuse';
 
 const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -45,4 +45,19 @@ export async function createDailyPost(date: string): Promise<string> {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error('daily post is still being posted');
+}
+
+/**
+ * Backup for the 00:00 UTC cron, which has not fired on every install: when a post from an
+ * earlier day is opened and today's post is missing, create it. Never throws into the caller.
+ */
+export async function ensureTodayPost(viewed: string, now = new Date()): Promise<void> {
+  const date = today(now);
+  if (viewed >= date || !dayFor(date)) return;
+  if ((await redis.get(`daypost:${date}`))?.startsWith('t3_')) return;
+  try {
+    console.log(`backup daily post ${await createDailyPost(date)}`);
+  } catch (e) {
+    console.error(`backup daily post failed: ${e}`);
+  }
 }
